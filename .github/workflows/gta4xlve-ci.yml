@@ -11,7 +11,7 @@ permissions:
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
@@ -27,8 +27,7 @@ jobs:
           for attempt in 1 2 3; do
             if sudo timeout 240 apt-get update -q &&
                sudo timeout 240 apt-get install -y -q \
-                 gcc-aarch64-linux-gnu qemu-user clang lld llvm \
-                 zlib1g-dev libssl-dev device-tree-compiler \
+                 clang lld llvm zlib1g-dev libssl-dev device-tree-compiler \
                  qemu-system-arm qemu-efi-aarch64; then
               exit 0
             fi
@@ -44,9 +43,27 @@ jobs:
           tools/boards.py doctor gta4xlve || true
           tools/boards.py gen
 
-      - name: Run HakiOS host unit tests and QEMU UEFI loader boot test
+      - name: Run targeted unit tests (boards, device, adreno, gic_v3_irq, loader UEFI boot in QEMU)
         working-directory: kernel
-        run: make test
+        run: |
+          python3 workbench/boards_test.py
+          python3 workbench/device_test.py
+          python3 workbench/bootargs_test.py
+          WORK=$(mktemp -d)
+          tools/kernel-view.sh "$WORK/kernel"
+          mkdir -p "$WORK/identity" "$WORK/boards"
+          python3 arch/arm64/boot/mkidentity.py --placeholder > "$WORK/identity/identity.h"
+          tools/gen_headers.py --devices workbench/devices --out "$WORK/boards" hakios
+          for t in board_test adreno_driver_test gic_v3_irq_test; do
+            echo "== $t"
+            cc -std=gnu11 -Wall -Wextra -Wno-unknown-pragmas -Wno-unused-parameter -O2 -pthread \
+              -Iworkbench -Iworkbench/fakekernel -I"$WORK/kernel/bsd/dev" -I"$WORK/kernel/bsd" \
+              -I"$WORK/boards" -I"$WORK/identity" -Iarch/arm64/boot \
+              workbench/fakekernel/fakekernel.c "workbench/$t.c" -o "$WORK/$t"
+            for sc in $("$WORK/$t"); do
+              timeout 30 "$WORK/$t" "$sc"
+            done
+          done
 
       - name: Verify XNU kernel tree assembly and C syntax check (adreno_a618 + vtimer_intid)
         working-directory: kernel
@@ -69,6 +86,11 @@ jobs:
           duet = OcDuetLib.build(out)
           print(f"Built OpenDuet.bin: {len(duet)} bytes")
           PY
+
+      - name: Boot-test loader.efi under UEFI in QEMU aarch64
+        working-directory: kernel
+        run: |
+          timeout 90 workbench/loader_boot_test.sh out/gta4xlve-prototype/loader.efi
 
       - name: Pack Samsung SM-P613 ABL-compliant v2 recovery prototype image
         working-directory: kernel
