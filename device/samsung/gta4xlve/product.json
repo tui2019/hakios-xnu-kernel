@@ -1,0 +1,49 @@
+{
+  "codename": "gta4xlve",
+  "vendor": "samsung",
+  "title": "Samsung Galaxy Tab S6 Lite (2022) Wi-Fi (SM-P613)",
+  "product": "hakios_gta4xlve",
+  "soc": "sm7125",
+  "soc_family": "sm7xxx",
+  "gpu": "Adreno 618",
+  "cpus": 8,
+  "framebuffer": "0x9C000000",
+  "display": {
+    "width": 1200,
+    "height": 2000
+  },
+  "default_defconfig": "phone_first",
+  "boot": {
+    "fastboot_product": "gta4xlve",
+    "header_version": 2,
+    "page": 4096,
+    "ab": false,
+    "dynamic_partitions": true
+  },
+  "bootargs": [
+    "-v",
+    "console_screen=1",
+    "console_scale=2",
+    "vtimer_intid=19",
+    "bootcpu=7",
+    "launchd_unsecure_cache=1",
+    "cpufreq=1",
+    "buttons=1",
+    "thermal=2",
+    "th_trip=800",
+    "th_clear=740",
+    "ufs=2",
+    "fbwidth=1200",
+    "fbheight=2000",
+    "fbscale=2",
+    "fb_hz=60",
+    "gpu=0",
+    "metal=0"
+  ],
+  "apple": {
+    "name": "iPad (10th generation)",
+    "model": "iPad13,18",
+    "system": "iPadOS",
+    "build": "24B119"
+  }
+}
