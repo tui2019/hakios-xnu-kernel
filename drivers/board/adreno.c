@@ -113,7 +113,7 @@
 
 #include "board.h"
 
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 /*
  * Adreno 618 behind a legacy GMU (SM7125 / SM7150, feature gpu-a618) is implemented in
  * bsd/dev/board/adreno_a618.c: on such a board each entry point hands over to it.
@@ -3304,7 +3304,7 @@ gpu_block_stop(void)
 void
 hakios_adreno_quiesce(void)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		a618_adreno_quiesce();
 		return;
@@ -3499,7 +3499,7 @@ static void gpu_block_stop(void);
 void
 hakios_gpu_stop(void)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		a618_gpu_stop();
 		return;
@@ -3529,7 +3529,7 @@ hakios_gpu_stop(void)
 void
 hakios_adreno_stop(void)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		a618_adreno_stop();
 		return;
@@ -3545,7 +3545,7 @@ hakios_adreno_stop(void)
 bool
 hakios_gpu_ready(void)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		return a618_gpu_ready();
 	}
@@ -3574,7 +3574,7 @@ hakios_adreno_core_mhz(void)
 bool
 hakios_gpu_parameter(uint32_t which, uint64_t *value)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		return a618_gpu_parameter(which, value);
 	}
@@ -3638,7 +3638,7 @@ hakios_gpu_parameter(uint32_t which, uint64_t *value)
 uint64_t
 hakios_gpu_address(uint64_t size)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		return a618_gpu_address(size);
 	}
@@ -3673,7 +3673,7 @@ hakios_gpu_address(uint64_t size)
 void
 hakios_gpu_address_free(uint64_t address, uint64_t size)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		a618_gpu_address_free(address, size);
 		return;
@@ -3730,7 +3730,7 @@ void
 hakios_gpu_space(uint64_t *used, uint32_t *live, uint64_t *largest, unsigned *holes, unsigned *most, uint64_t *lost,
     uint32_t *refused)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		a618_gpu_space(used, live, largest, holes, most, lost, refused);
 		return;
@@ -3761,7 +3761,7 @@ static unsigned gpu_unmanaged_said;
 bool
 hakios_gpu_map(uint64_t address, uint64_t phys, bool read_only)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		return a618_gpu_map(address, phys, read_only);
 	}
@@ -3777,7 +3777,7 @@ hakios_gpu_map(uint64_t address, uint64_t phys, bool read_only)
 void
 hakios_gpu_mapped(void)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		a618_gpu_mapped();
 		return;
@@ -3789,7 +3789,7 @@ hakios_gpu_mapped(void)
 bool
 hakios_gpu_unmap(uint64_t address, uint64_t size)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		a618_gpu_unmap(address, size);
 		return true;
@@ -3822,7 +3822,7 @@ hakios_gpu_unmap(uint64_t address, uint64_t size)
 void
 hakios_gpu_to_memory(void *start, uint64_t size)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		a618_gpu_to_memory(start, size);
 		return;
@@ -3877,7 +3877,7 @@ SYSCTL_PROC(_kern_hakios, OID_AUTO, gpu_memory, CTLTYPE_STRING | CTLFLAG_RD | CT
 bool
 hakios_gpu_done(uint32_t fence)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		return a618_gpu_done(fence);
 	}
@@ -3891,7 +3891,7 @@ hakios_gpu_done(uint32_t fence)
 uint32_t
 hakios_gpu_last(void)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		return a618_gpu_last();
 	}
@@ -3954,7 +3954,7 @@ gpu_times(void)
 void
 hakios_gpu_worked(uint64_t *microseconds, uint32_t *submissions, uint32_t by[7])
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		a618_gpu_worked(microseconds, submissions, by);
 		return;
@@ -4022,7 +4022,7 @@ gx_on(const char *when)
 uint32_t
 hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t count)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		return a618_gpu_submit(addresses, words, count);
 	}
@@ -4086,7 +4086,7 @@ hakios_gpu_submit(const uint64_t *addresses, const uint32_t *words, uint32_t cou
 void
 hakios_gpu_ib(uint64_t ib[2])
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		a618_gpu_ib(ib);
 		return;
@@ -4104,7 +4104,7 @@ hakios_gpu_ib(uint64_t ib[2])
 void
 hakios_gpu_report(const char *why)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		a618_gpu_report(why);
 		return;
@@ -4190,7 +4190,7 @@ hakios_gpu_report(const char *why)
 bool
 hakios_gpu_recover(void)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		return a618_gpu_recover();
 	}
@@ -4304,7 +4304,7 @@ static struct block tsens = { "tsens1", 0, 0x200 };                     /* soc: 
 void
 hakios_adreno_minute(void)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		a618_adreno_minute();
 		return;
@@ -4719,7 +4719,7 @@ blocks_of_board(void)
 void
 hakios_adreno_init(void)
 {
-#ifndef _HAKIOS_FAKEKERNEL_H
+#ifndef FAKEKERNEL_H
 	if (gpu_is_a618()) {
 		a618_adreno_init();
 		return;
