@@ -182,12 +182,32 @@ another_board(void)
 	CHECK(asked() == 0, "the first phone's partition is not this board's");
 }
 
+/* zero-repartition layout: dedicated writable "userdata" partition from block 0 */
+static void
+custom_partition_userdata(void)
+{
+	static const struct platform split = {
+		.name = "gta4xlve",
+		.own = { .type = { 0x0fc63daf, 0x8483, 0x4772, { 0x8e, 0x79, 0x3d, 0x69, 0xd8, 0x47, 0x7d, 0xe4 } },
+			 .unique = { 0x12345678, 0x9abc, 0xdef0, { 1, 2, 3, 4, 5, 6, 7, 8 } },
+			 .first_lba = 3000000, .last_lba = 15800000, .write_first = 0, .partition = "userdata" },
+	};
+
+	PLAT = &split;
+	the_boards_own();
+	strcpy(part.name, "userdata");
+	CHECK(asked() == 1 && BLOCK_WRITE_FIRST == 0, "userdata from block 0 accepted: %s", said);
+	strcpy(part.name, "darwin");
+	CHECK(asked() == 0 && said[0] == 0, "darwin ignored when board targets userdata");
+}
+
 int
 main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "the_partition", the_partition }, { "one_thing_off", one_thing_off }, { "another_name", another_name },
 		{ "board_names_none", board_names_none }, { "another_board", another_board },
+		{ "custom_partition_userdata", custom_partition_userdata },
 	};
 
 	if (argc < 2) {

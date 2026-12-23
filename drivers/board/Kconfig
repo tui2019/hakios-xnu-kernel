@@ -201,6 +201,32 @@ config TOUCH_FT5X06
 	  A FocalTech controller of the FT5x06 register family (FT5x06, FT5x46, FT6x36 ...) on two of the SoC's pins as
 	  I2C, driven by hand (board/ft5x06.c, the board's "touch-ft5x06" and touch-i2c { }). No firmware is uploaded.
 
+config TOUCH_HX83102E
+	bool "Himax HX83102E SPI TDDI touch screen"
+	default y
+	select QCOM_GENI
+	select QCOM_TLMM
+	help
+	  Himax HX83102E in-cell TDDI touch controller on SPI Mode 3 (board/hx83102e.c, feature "touch-hx83102e").
+
+config STYLUS_W9019
+	bool "Wacom W9019 EMR S Pen digitizer"
+	default y
+	select QCOM_GENI
+	select QCOM_TLMM
+	select QCOM_RPMH
+	help
+	  Wacom W9019 EMR stylus digitizer on I2C (board/w9019.c, feature "stylus-w9019"), posting stylus events over
+	  /dev/hakios-touch for Apple Pencil HID emulation in backboardd.
+
+config BATTERY_SM5714
+	bool "Silicon Mitus SM5714 I2C fuel gauge and charger"
+	default y
+	select QCOM_GENI
+	select QCOM_TLMM
+	help
+	  SM5714 fuel gauge (0x71) and charger (0x49) over QUPv3 I2C (board/sm5714_fg.c, feature "battery-sm5714").
+
 config ADRENO_A6XX
 	bool "Adreno 6xx GPU (A660 and A618 families): started, and Metal's device for Darwin"
 	default y

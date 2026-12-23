@@ -175,7 +175,8 @@ BOARD_SCHEMA = {
              'board_data': (str, False), 'regdb': (str, False),
              'dsp_memory_size': (int, False), 'pins': ([int], False), 'supplies': ([str], False)},
     'storage': {'type_guid': (str, True), 'unique_guid': (str, True), 'first_lba': (U64, True), 'last_lba': (U64, True),
-                'write_first': (U64, True)},
+                'write_first': (U64, True), 'partition': (str, False), 'system_partition': (str, False),
+                'var_first': (U64, False)},
     'loader': {'fb_base': (U64, False), 'log_other_cpu': (bool, False), 'uefi_charger': (bool, False)},
     'uefi': {'fd_base': (U64, True), 'fd_size': (int, True), 'header_version': (int, False)},
     'boot': {'fastboot_product': (str, True), 'cpus': (int, True), 'bootargs': ([str], True)},
@@ -194,6 +195,9 @@ FEATURE_NEEDS = {'bluetooth-wcn-uart': ('pins', 'clocks', 'rpmh', 'spmi'), 'virt
                  # for a part's supply, and give a device its addresses in the SMMU
                  'touch-goodix': ('pins', 'clocks', 'rpmh'), 'touch-ft3658u': ('pins', 'clocks', 'rpmh'),
                  'touch-ft5x06': ('pins',),      # (and rpmh, if its touch_i2c names a supply: feature_needs())
+                 'touch-hx83102e': ('pins', 'clocks'),
+                 'stylus-w9019': ('pins', 'clocks', 'rpmh'),
+                 'battery-sm5714': ('pins', 'clocks'),
                  'speaker-aw88261': ('pins', 'clocks', 'rpmh', 'smmu'), 'haptic-aw86927': ('pins',),
                  'imu-lsm6dso': ('pins',), 'imu-bmi160': ('pins',),
                  'adsp': ('rpmh', 'ipc'), 'wifi-wcn6750': ('rpmh', 'pins', 'spmi', 'ipc', 'smmu'), 'mic-wcd938x': ('pins', 'lpass'),
@@ -218,6 +222,9 @@ FEATURE_BOOTARGS = {
     'touch-goodix': 'touchscreen=1',
     'touch-ft3658u': 'touchscreen=1',
     'touch-ft5x06': 'touchscreen=-1 looks; touchscreen=1',
+    'touch-hx83102e': 'touchscreen=1',
+    'stylus-w9019': 'stylus=1 (or follows touchscreen=1)',
+    'battery-sm5714': 'battery=1',
     'speaker-aw88261': 'speaker_probe=N looks; sound=N with adsp=1',
     'haptic-aw86927': 'haptic=N',
     'imu-lsm6dso': 'sensors=1 looks; sensors=2 follows the orientation',
@@ -720,14 +727,25 @@ def load(problems=None):
                              'where it points the other way, each of the chip\'s axes once: "x", "y", "z" when it is not turned')
         written = data.get('storage')
         if written is not None:
+            part_name = written.get('partition', 'darwin')
+            sys_name = written.get('system_partition')
             for key in ('type_guid', 'unique_guid'):
                 if not GUID.fullmatch(written[key]):
                     problems.add(f'{rel} [storage]', f'{key} is a GUID as a partition table prints it: 8-4-4-4-12 hexadecimal digits')
+            if not part_name or len(part_name.encode()) >= 36:
+                problems.add(f'{rel} [storage]', 'partition is a non-empty GPT partition name under 36 bytes')
+            if sys_name is not None and (not sys_name or len(sys_name.encode()) >= 36):
+                problems.add(f'{rel} [storage]', 'system_partition is a non-empty GPT partition name under 36 bytes')
             # (LBAs are the unit's blocks and so are the partition's: 4096 bytes on the storage this is for)
             if not 0 < written['first_lba'] < written['last_lba']:
                 problems.add(f'{rel} [storage]', 'first_lba and last_lba are where the partition begins and ends: the first is not 0 and before the last')
-            elif not 0 < written['write_first'] <= written['last_lba'] - written['first_lba']:
-                problems.add(f'{rel} [storage]', 'write_first is a block of the partition, past what the build puts at its start: not 0, and inside it')
+            else:
+                part_blocks = written['last_lba'] - written['first_lba'] + 1
+                min_write = 1 if part_name == 'darwin' else 0
+                if not min_write <= written['write_first'] < part_blocks:
+                    problems.add(f'{rel} [storage]', 'write_first is a block of the partition, past what the build puts at its start: not 0, and inside it')
+                elif 'var_first' in written and not written['write_first'] <= written['var_first'] < part_blocks:
+                    problems.add(f'{rel} [storage]', 'var_first must lie inside the partition at or after write_first')
             if 'loader' not in data:
                 problems.add(f'{rel} [storage]', 'the loader serves the writes: the board needs [loader] as well')
         cameras = data.get('camera')
@@ -1113,8 +1131,17 @@ def table_text(socs, boards):
             out.append(f'\t\t.mic = {{ .wired = 1, .codec_reset = {board["mic"]["codec_reset"]} }},')
         own = board.get('storage')
         if own:
+            extra = ''
+            if 'partition' in own and own['partition'] != 'darwin':
+                extra += f', .partition = {c_string(own["partition"])}'
+            if 'system_partition' in own:
+                extra += f', .system_partition = {c_string(own["system_partition"])}'
+            if 'var_first' in own:
+                extra += f', .var_first = {own["var_first"]}ULL, .has_var_first = true'
+            elif 'partition' in own and own['partition'] != 'darwin':
+                extra += f', .var_first = {own["write_first"]}ULL, .has_var_first = true'
             out.append(f'\t\t.storage = {{ .first_lba = {own["first_lba"]}ULL, .blocks = {own["last_lba"] - own["first_lba"] + 1}ULL, '
-                       f'.write_first = {own["write_first"]}ULL }},')
+                       f'.write_first = {own["write_first"]}ULL{extra} }},')
         bt = board.get('bluetooth')
         if bt:
             out.append('\t\t.bluetooth = {')
@@ -1284,9 +1311,10 @@ def platforms_text(socs, boards):
                    f'.fb_base = {loader.get("fb_base", 0):#010x}']
         own = board.get('storage')
         if own:
+            part_extra = f', .partition = {c_string(own["partition"])}' if own.get('partition', 'darwin') != 'darwin' else ''
             fields.append(f'.own = {{ .type = {c_guid(own["type_guid"])}, .unique = {c_guid(own["unique_guid"])},\n'
                           f'\t\t.first_lba = {own["first_lba"]}ULL, .last_lba = {own["last_lba"]}ULL, '
-                          f'.write_first = {own["write_first"]}ULL }}')
+                          f'.write_first = {own["write_first"]}ULL{part_extra} }}')
         out += [f'/* {board["description"]} ({board["soc"]}) */',
                 f'static const struct platform {symbol} = {{']
         out += [f'\t{field},' for field in fields]

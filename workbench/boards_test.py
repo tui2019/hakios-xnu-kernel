@@ -817,6 +817,17 @@ class Generate(Sandbox):
                 ('write-first = <2042368>;', 'write-first = <5242875>;', 'write-first is a block of the partition')):
             path.write_text(plain + own.replace(right, wrong))
             self.assertIn(said, self.problems(), wrong)
+        # a split zero-repartition layout (e.g. RO system in "super", dedicated RW data in "userdata" from block 0)
+        split = ('/ {\n\tstorage {\n\t\tpartition = "userdata";\n\t\tsystem-partition = "super";\n'
+                 '\t\ttype-guid = "0fc63daf-8483-4772-8e79-3d69d8477de4";\n'
+                 '\t\tunique-guid = "FD6854AD-24AA-4FC3-94FE-290116858D68";\n'
+                 '\t\tfirst-lba = <3000000>;\n\t\tlast-lba = <15800000>;\n\t\twrite-first = <0>;\n\t\tvar-first = <0>;\n\t};\n};\n')
+        path.write_text(plain + split)
+        self.assertEqual(self.problems(), '')
+        socs, found = boards.load()
+        self.assertIn('.partition = "userdata"', boards.platforms_text(socs, found))
+        tbl = boards.table_text(socs, found)
+        self.assertIn('.partition = "userdata", .system_partition = "super", .var_first = 0ULL, .has_var_first = true', tbl)
         # a board without the section has no such partition: the loader's and the kernel's rows say nothing of one
         path.write_text(plain)
         socs, found = boards.load()

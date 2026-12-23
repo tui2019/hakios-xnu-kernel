@@ -286,8 +286,10 @@ table(void)
 		    (b->rpmh.cmd_db != 0 && b->rpmh.rsc != 0), "%s: a touch controller's supplies named without rpmh { }", b->name);
 		CHECK((b->touch_i2c.analog_supply != NULL) == (b->touch_i2c.analog_mv != 0), "%s: touch-i2c { }: an analog supply and its "
 		    "voltage go together", b->name);
-		CHECK(b->storage.blocks == 0 || (b->storage.first_lba != 0 && b->storage.write_first != 0 &&
-		    b->storage.write_first < b->storage.blocks), "%s: a partition to write into that begins at 0, or from a block outside it", b->name);
+		CHECK(b->storage.blocks == 0 || (b->storage.first_lba != 0 &&
+		    (b->storage.write_first != 0 || b->storage.partition != NULL) &&
+		    b->storage.write_first < b->storage.blocks),
+		    "%s: a partition to write into that begins at 0, or from a block outside it", b->name);
 		CHECK(!(b->features & HAKIOS_HAS_SPEAKER_AW88261) || (b->speaker.sda != b->speaker.scl &&
 		    b->speaker.address[0] != 0 && b->speaker.address[1] != 0 && b->speaker.address[0] != b->speaker.address[1]),
 		    "%s: the speaker amplifiers' driver without their bus and addresses", b->name);

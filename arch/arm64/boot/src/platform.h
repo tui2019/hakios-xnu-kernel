@@ -27,6 +27,7 @@ struct platform {
 		efi_guid type, unique;          /* the entry's two GUIDs */
 		uint64_t first_lba, last_lba;   /* where it begins and ends on the first logical unit */
 		uint64_t write_first;           /* the first of its blocks (of 4096) a write may reach: past what the build put there */
+		const char *partition;          /* NULL = "darwin"; e.g. "userdata" for zero-repartition layout */
 	} own;
 };
 

@@ -7,12 +7,15 @@
 static int
 block_is_darwin(const efi_partition_info *info, const efi_block_io *bio, const struct loader_block_part *bp)
 {
-	static const char name[] = "darwin";
+	const char *name = PLAT->own.partition != NULL ? PLAT->own.partition : "darwin";
 	const char *why = NULL;
 
-	for (unsigned i = 0; i < sizeof(name); i++) {
+	for (unsigned i = 0;; i++) {
 		if (bp->name[i] != name[i]) {
 			return 0;               /* another partition: nothing to say about it */
+		}
+		if (name[i] == '\0') {
+			break;
 		}
 	}
 	if (BLOCK_DARWIN_LAST == 0 || BLOCK_DARWIN_LAST < BLOCK_DARWIN_FIRST) {
@@ -33,10 +36,10 @@ block_is_darwin(const efi_partition_info *info, const efi_block_io *bio, const s
 		why = "UEFI gives it out read only";
 	}
 	if (why != NULL) {
-		print("ufs: darwin: no write will be served: %s\n", why);
+		print("ufs: %s: no write will be served: %s\n", name, why);
 		return 0;
 	}
-	print("ufs: darwin (LBA %d..%d of unit 0): its blocks from %d on may be written this run\n",
-	    info->start_lba, info->end_lba, BLOCK_WRITE_FIRST);
+	print("ufs: %s (LBA %d..%d of unit 0): its blocks from %d on may be written this run\n",
+	    name, info->start_lba, info->end_lba, BLOCK_WRITE_FIRST);
 	return 1;
 }

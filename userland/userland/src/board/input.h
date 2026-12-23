@@ -22,11 +22,33 @@
 #define HAKIOS_TOUCH_UP        3       /* it has lifted (x, y: where it was last) */
 #define HAKIOS_BUTTON_DOWN     4       /* a hardware button; `finger` says which (HAKIOS_BUTTON_*), x and y are 0 */
 #define HAKIOS_BUTTON_UP       5
+#define HAKIOS_STYLUS_HOVER    6       /* EMR stylus in range (not touching); `finger` packs pressure/tilt/buttons/hover */
+#define HAKIOS_STYLUS_DOWN     7       /* EMR stylus tip landed */
+#define HAKIOS_STYLUS_MOVE     8       /* EMR stylus tip moving */
+#define HAKIOS_STYLUS_UP       9       /* EMR stylus tip lifted / left range */
 
 #define HAKIOS_BUTTON_LOCK     1       /* the side button */
 #define HAKIOS_BUTTON_VOLUME_UP 2
 #define HAKIOS_BUTTON_VOLUME_DOWN 3
 #define HAKIOS_BUTTON_HOME     4
+
+static inline uint32_t
+hakios_stylus_pack(uint16_t pressure, int8_t tilt_x, int8_t tilt_y, int side_button, int eraser, uint8_t height)
+{
+	return ((uint32_t)(pressure & 0x0fffu)) |
+	       ((uint32_t)(uint8_t)tilt_x << 12) |
+	       ((uint32_t)(uint8_t)tilt_y << 20) |
+	       (side_button ? (1u << 28) : 0u) |
+	       (eraser ? (1u << 29) : 0u) |
+	       ((uint32_t)(height >> 6) << 30);
+}
+
+static inline uint16_t hakios_stylus_pressure(uint32_t meta) { return (uint16_t)(meta & 0x0fffu); }
+static inline int8_t hakios_stylus_tilt_x(uint32_t meta) { return (int8_t)((meta >> 12) & 0xffu); }
+static inline int8_t hakios_stylus_tilt_y(uint32_t meta) { return (int8_t)((meta >> 20) & 0xffu); }
+static inline int hakios_stylus_side_button(uint32_t meta) { return (meta >> 28) & 1u; }
+static inline int hakios_stylus_eraser(uint32_t meta) { return (meta >> 29) & 1u; }
+static inline uint8_t hakios_stylus_hover_tier(uint32_t meta) { return (uint8_t)((meta >> 30) & 3u); }
 
 struct hakios_touch {
 	uint64_t time;                  /* mach_absolute_time() when the sample was posted */

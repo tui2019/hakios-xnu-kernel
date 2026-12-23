@@ -68,6 +68,9 @@ enum {
 	HAKIOS_HAS_BLUETOOTH_WCN6750 = 1u << 22, /* a WCN6750's Bluetooth on serial engine 7 of the first QUP, BT_EN on pin 85,
 	                                         * as redwood has it (board/bt_wcn6750.c, board/bt_host.c) */
 	HAKIOS_HAS_GPU_A618     = 1u << 23,     /* Adreno 618 behind a legacy GMU (SM7125/SM7150, board/adreno_a618.c, gpu=1) */
+	HAKIOS_HAS_TOUCH_HX83102E = 1u << 24,   /* Himax HX83102E SPI TDDI touchscreen (SM-P613 spi6, board/hx83102e.c) */
+	HAKIOS_HAS_STYLUS_W9019 = 1u << 25,     /* Wacom W9019 EMR S Pen digitizer (SM-P613 i2c7 @ 0x54, board/w9019.c) */
+	HAKIOS_HAS_BATTERY_SM5714 = 1u << 26,   /* Silicon Mitus SM5714 I2C fuel gauge & charger (SM-P613 i2c4, board/sm5714_fg.c) */
 	HAKIOS_HAS_CPUFREQ_SCMI = 1u << 16,     /* CPU performance queries via SCMI */
 };
 
@@ -331,6 +334,10 @@ struct hakios_board {
 	 */
 	struct {
 		uint64_t first_lba, blocks, write_first;
+		const char *partition;          /* NULL = "darwin"; e.g. "userdata" for zero-repartition layout */
+		const char *system_partition;   /* NULL = partition; e.g. "super" for split RO system + RW var */
+		uint64_t var_first;             /* first 4096-byte block of /dev/ufs_darwin_var when has_var_first */
+		bool has_var_first;
 	} storage;
 
 	/* the flashlight's part on the PMIC (board: torch { }); a peripheral as in buttons { } */

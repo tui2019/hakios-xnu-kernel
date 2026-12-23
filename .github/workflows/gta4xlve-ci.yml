@@ -89,12 +89,26 @@ jobs:
           mkdir -p "$WORK/identity" "$WORK/boards"
           python3 arch/arm64/boot/mkidentity.py --placeholder > "$WORK/identity/identity.h"
           tools/gen_headers.py --devices workbench/devices --out "$WORK/boards" hakios
-          for t in board_test ddr_driver_test adreno_driver_test gic_v3_irq_test; do
+          for t in board_test ddr_driver_test ufs_driver_test adreno_driver_test gic_v3_irq_test; do
             echo "== $t"
             cc -std=gnu11 -Wall -Wextra -Wno-unknown-pragmas -Wno-unused-parameter -O2 -pthread \
               -Iworkbench -Iworkbench/fakekernel -I"$WORK/kernel/bsd/dev" -I"$WORK/kernel/bsd" \
               -I"$WORK/boards" -I"$WORK/identity" -Iarch/arm64/boot \
               workbench/fakekernel/fakekernel.c "workbench/$t.c" -o "$WORK/$t"
+            for sc in $("$WORK/$t"); do
+              timeout 30 "$WORK/$t" "$sc"
+            done
+          done
+          echo "== loader_own_partition_test"
+          cc -std=gnu11 -Wall -Wextra -Wno-unknown-pragmas -Wno-unused-parameter -O2 \
+            -Iarch/arm64/boot/src -I"$WORK/boards" \
+            workbench/loader_own_partition_test.c -o "$WORK/loader_own_partition_test"
+          for sc in $("$WORK/loader_own_partition_test"); do
+            timeout 30 "$WORK/loader_own_partition_test" "$sc"
+          done
+          for t in sm5714_fg_test hx83102e_test w9019_test; do
+            echo "== $t"
+            cc -std=gnu11 -Wall -Wextra -Werror -O2 -Idrivers -Iinclude "workbench/$t.c" -o "$WORK/$t"
             for sc in $("$WORK/$t"); do
               timeout 30 "$WORK/$t" "$sc"
             done
@@ -163,20 +177,29 @@ jobs:
             --out out/gta4xlve-prototype/boot-gta4xlve-xnu.img \
             --dtbo-out out/gta4xlve-prototype/dtbo-gta4xlve-fixups.img
 
-      - name: Boot compiled XNU 12377.121.6 kernel end-to-end in QEMU aarch64
+      - name: Boot compiled XNU 12377.121.6 kernel end-to-end with APFS userspace rootfs in QEMU aarch64
         working-directory: kernel
         run: |
+          tools/qemu-root.sh out/gta4xlve-prototype/qemu-root.apfs
+          ls -lh out/gta4xlve-prototype/qemu-root.apfs
           tools/qemu-kernel.sh \
-            --seconds 180 \
-            --log out/gta4xlve-prototype/qemu-xnu-boot.log \
-            --screen out/gta4xlve-prototype/qemu-xnu-screen.png \
+            --seconds 240 \
+            --ramdisk out/gta4xlve-prototype/qemu-root.apfs \
+            --boot-args "rd=md0" \
+            --until "# " \
+            --type "about\ncat /etc/motd\nls /dev\nioreg 2\nmach 100\ndraw\n" \
+            --after 3 \
+            --log out/gta4xlve-prototype/qemu-xnu-userspace.log \
+            --screen out/gta4xlve-prototype/qemu-xnu-userspace-screen.png \
             out/gta4xlve-prototype/mach.development.bcm2837
-          echo "=== QEMU XNU Boot Log (last 80 lines) ==="
-          tail -n 80 out/gta4xlve-prototype/qemu-xnu-boot.log
-          grep -q "Waiting on <dict" out/gta4xlve-prototype/qemu-xnu-boot.log
-          ! grep -q "panic(" out/gta4xlve-prototype/qemu-xnu-boot.log
+          echo "=== QEMU XNU Userspace Boot Log (last 100 lines) ==="
+          tail -n 100 out/gta4xlve-prototype/qemu-xnu-userspace.log
+          grep -q "Darwin Kernel Version" out/gta4xlve-prototype/qemu-xnu-userspace.log
+          grep -q "This root was made by tools/qemu-root.sh" out/gta4xlve-prototype/qemu-xnu-userspace.log
+          grep -q "hakios-touch" out/gta4xlve-prototype/qemu-xnu-userspace.log
+          ! grep -q "panic(" out/gta4xlve-prototype/qemu-xnu-userspace.log
 
-      - name: Upload full SM-P613 XNU + OpenDuet prototype bundle
+      - name: Upload full SM-P613 XNU + OpenDuet + QEMU userspace bundle
         uses: actions/upload-artifact@v4
         with:
           name: gta4xlve-xnu-prototype-bundle
@@ -187,5 +210,5 @@ jobs:
             kernel/out/gta4xlve-prototype/gta4xlve.payload
             kernel/out/gta4xlve-prototype/boot-gta4xlve-xnu.img
             kernel/out/gta4xlve-prototype/dtbo-gta4xlve-fixups.img
-            kernel/out/gta4xlve-prototype/qemu-xnu-boot.log
-            kernel/out/gta4xlve-prototype/qemu-xnu-screen.png
+            kernel/out/gta4xlve-prototype/qemu-xnu-userspace.log
+            kernel/out/gta4xlve-prototype/qemu-xnu-userspace-screen.png

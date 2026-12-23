@@ -58,6 +58,12 @@ touch_controller_init(void)
 		} else {
 			hakios_say("touch: this board's Goodix touch screen has no driver in this kernel (CONFIG_TOUCH_GOODIX)\n");
 		}
+	} else if (hakios_board_has(HAKIOS_HAS_TOUCH_HX83102E)) {
+		if (CONFIG_TOUCH_HX83102E) {
+			hakios_hx83102e_init();
+		} else {
+			hakios_say("touch: this board's Himax HX83102E touch screen has no driver in this kernel (CONFIG_TOUCH_HX83102E)\n");
+		}
 	} else if (PE_parse_boot_argn("touchscreen", &asked, sizeof(asked)) && asked != 0) {
 		/* boot-arg touchscreen=1 asks for the touch screen; read here only to say that this board has none */
 		hakios_say("touch: touchscreen=%d, but this board's board.dts lists no touch controller (\"touch-...\")\n", asked);
@@ -91,6 +97,9 @@ hakios_drivers_init(void)
 		hakios_virtio_input_init();  /* boot-arg virtio_input=1: QEMU's pointer and keyboard */
 	}
 	touch_controller_init();        /* boot-arg touchscreen=1: the touch screen, by the driver of the controller the board lists */
+	if (CONFIG_STYLUS_W9019) {
+		hakios_w9019_init();    /* boot-arg stylus=1 / touchscreen=1: Wacom W9019 EMR S Pen digitizer */
+	}
 	if (CONFIG_PROFILER) {
 		hakios_prof_start();  /* boot-arg hakios_prof=NAME: a sampling profiler */
 	}
@@ -102,6 +111,9 @@ hakios_drivers_init(void)
 	}
 	if (CONFIG_BATTERY_FROM_LOADER) {
 		hakios_battery_init();  /* boot-arg battery=1: the charger's state, from the loader */
+	}
+	if (CONFIG_BATTERY_SM5714) {
+		hakios_sm5714_fg_init(); /* boot-arg battery=1: SM5714 I2C fuel gauge & charger */
 	}
 	if (CONFIG_QCOM_UFS) {
 		hakios_ufs_init();  /* the phone's storage, read only */

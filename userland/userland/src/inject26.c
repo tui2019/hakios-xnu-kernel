@@ -17,6 +17,7 @@
 #include <dispatch/dispatch.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <mach/mach_time.h>
 #include <objc/runtime.h>
 #include <objc/message.h>
@@ -119,6 +120,7 @@ extern void IOHIDEventSetIntegerValue(IOHIDEventRef event, uint32_t field, CFInd
 #define HID_USAGE_MENU                  0x40    /* the home button */
 #define HID_USAGE_VOLUME_UP             0xe9
 #define HID_USAGE_VOLUME_DOWN           0xea
+#define DIGITIZER_STYLUS                0       /* kIOHIDDigitizerTransducerTypeStylus */
 #define DIGITIZER_HAND                  3       /* kIOHIDDigitizerTransducerTypeHand */
 #define DIGITIZER_RANGE                 0x1     /* event mask: what has changed */
 #define DIGITIZER_TOUCH                 0x2
@@ -384,6 +386,57 @@ send_touch_locked(IOHIDServiceClientRef screen, const struct hakios_touch *t)
 	CFRelease(hand);
 }
 
+typedef IOHIDEventRef (*stylus_polar_fn)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t,
+    double, double, double, double, double, double, double, double, Boolean, Boolean, uint32_t);
+
+/*
+ * Dispatch an EMR stylus sample (Wacom W9019 S Pen) as an Apple Pencil digitizer stylus HID event:
+ * normalized x/y, 12-bit tip pressure (0..1), polar altitude/azimuth from Wacom tilt, hover range,
+ * and barrel side button. Resolves IOHIDEventCreateDigitizerStylusEventWithPolarOrientation at runtime
+ * with a fallback to IOHIDEventCreateDigitizerEvent(DIGITIZER_STYLUS).
+ */
+static void
+send_stylus(IOHIDServiceClientRef screen, const struct hakios_touch *t)
+{
+	static stylus_polar_fn polar_create;
+	static bool resolved;
+	double x = t->x / 65535.0;
+	double y = t->y / 65535.0;
+	double pressure = hakios_stylus_pressure(t->finger) / 4095.0;
+	double tx = (double)hakios_stylus_tilt_x(t->finger);
+	double ty = (double)hakios_stylus_tilt_y(t->finger);
+	double tilt_rad = hypot(tx, ty) * (M_PI / 180.0);
+	double altitude = tilt_rad >= (M_PI / 2.0) ? 0.0 : ((M_PI / 2.0) - tilt_rad);
+	double azimuth = (tx == 0.0 && ty == 0.0) ? 0.0 : atan2(ty, tx);
+	uint32_t buttons = hakios_stylus_side_button(t->finger) ? 1u : 0u;
+	Boolean touch = (t->type == HAKIOS_STYLUS_DOWN || t->type == HAKIOS_STYLUS_MOVE) ? true : false;
+	Boolean range = (t->type != HAKIOS_STYLUS_UP || hakios_stylus_hover_tier(t->finger) > 0) ? true : false;
+	uint32_t mask = DIGITIZER_POSITION | DIGITIZER_RANGE |
+	    ((t->type == HAKIOS_STYLUS_DOWN || t->type == HAKIOS_STYLUS_UP) ? DIGITIZER_TOUCH : 0u);
+	IOHIDEventRef ev;
+
+	if (azimuth < 0.0) {
+		azimuth += 2.0 * M_PI;
+	}
+	if (!resolved) {
+		polar_create = (stylus_polar_fn)dlsym(RTLD_DEFAULT,
+		    "IOHIDEventCreateDigitizerStylusEventWithPolarOrientation");
+		resolved = true;
+	}
+	if (polar_create != NULL) {
+		ev = polar_create(NULL, t->time, 1, 1, mask, buttons, x, y, 0.0,
+		    pressure, 0.0, altitude, azimuth, 0.0, range, touch, 0);
+	} else {
+		ev = IOHIDEventCreateDigitizerEvent(NULL, t->time, DIGITIZER_STYLUS, 1, 1, mask, buttons,
+		    x, y, 0.0, pressure, 0.0, 0.0, range, touch, 0);
+	}
+	if (ev != NULL) {
+		IOHIDEventSetIntegerValue(ev, FIELD_DIGITIZER_DISPLAY_INTEGRATED, 1);
+		IOHIDVirtualServiceClientDispatchEvent(screen, ev);
+		CFRelease(ev);
+	}
+}
+
 /*
  * Whether the side button is held right now, for our code in SpringBoard (inject_sb.c,
  * lock_long_press()): kept as the state of a Darwin notification, 2 = held, 1 = released
@@ -590,7 +643,9 @@ input_thread(__unused void *arg)
 			    t.type == HAKIOS_TOUCH_DOWN ? "DOWN" : t.type == HAKIOS_TOUCH_UP ? "UP  " : "move",
 			    t.finger, t.x, t.y, t.x * 100.0 / 65535, t.y * 100.0 / 65535);
 		}
-		if (t.type > HAKIOS_TOUCH_UP) {
+		if (t.type >= HAKIOS_STYLUS_HOVER && t.type <= HAKIOS_STYLUS_UP) {
+			send_stylus(screen, &t);
+		} else if (t.type > HAKIOS_TOUCH_UP) {
 			if (buttons != NULL) {
 				send_button(buttons, &t);
 			}

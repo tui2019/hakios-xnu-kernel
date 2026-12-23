@@ -77,17 +77,19 @@
  * (arch/arm64/boot/src/own_partition.c).
  */
 #define UFS_OWN            (hakios_board() != NULL && hakios_board()->storage.blocks != 0)
-#define UFS_WRITE_FIRST    (UFS_OWN ? hakios_board()->storage.write_first : UINT64_MAX)        /* darwin's blocks of 4096 */
+#define UFS_OWN_NAME       ((UFS_OWN && hakios_board()->storage.partition != NULL) ? hakios_board()->storage.partition : "darwin")
+#define UFS_SYS_NAME       ((UFS_OWN && hakios_board()->storage.system_partition != NULL) ? hakios_board()->storage.system_partition : UFS_OWN_NAME)
+#define UFS_WRITE_FIRST    (UFS_OWN ? hakios_board()->storage.write_first : UINT64_MAX)        /* writable blocks of 4096 */
 #define UFS_DARWIN_FIRST   (UFS_OWN ? hakios_board()->storage.first_lba : UINT64_MAX)          /* its first LBA on the unit, as the GPT has it */
 #define UFS_DARWIN_BLOCKS  (UFS_OWN ? hakios_board()->storage.blocks : 0)
 /*
- * The data volume of iOS (an APFS container, written by fs/apfs): darwin's blocks from UFS_VAR_FIRST to its
- * end, given out as /dev/ufs_darwin_var and /dev/rufs_darwin_var with ufs_write=1 -- past var_store's two slots
- * (blocks 2097152..3145727), from 12 GiB: 8 GiB of a partition of 20. Its writes go through this kernel's own driver
- * into that window and nowhere else (ufshc_set_write_window), or, when that driver is not in, through the loader as
- * /dev/rufs_darwin's do.
+ * The data volume of iOS (an APFS container, written by fs/apfs): the writable partition's blocks from UFS_VAR_FIRST
+ * to its end, given out as /dev/ufs_darwin_var and /dev/rufs_darwin_var with ufs_write=1. On a combined "darwin"
+ * partition this defaults to block 3145728 (12 GiB, past system + cryptexes + var_store); on a dedicated writable
+ * partition (e.g. "userdata" with read-only system in "super"), storage { var-first = <0>; } exposes the entire
+ * partition for /private/var with zero GPT changes.
  */
-#define UFS_VAR_FIRST      3145728ULL
+#define UFS_VAR_FIRST      ((UFS_OWN && hakios_board()->storage.has_var_first) ? hakios_board()->storage.var_first : 3145728ULL)
 
 /* iokit/Kernel/BoardMedia.cpp: an IOMedia "disk0" of BYTES */
 extern int hakios_media_publish(const char *bsd_name, uint64_t bytes, uint32_t block_size, int major, int minor);
@@ -2059,9 +2061,9 @@ hakios_ufs_init(void)
 		made++;
 	}
 	ufs_ready = true;
-	/* darwin, iOS's whole storage, as IOKit's disk0 (iokit/Kernel/BoardMedia.cpp: MobileGestalt's disk capacity) */
+	/* darwin (or the board's writable data partition, e.g. userdata) as IOKit's disk0 (MobileGestalt disk capacity) */
 	for (uint32_t i = 0; i < ufs_parts; i++) {
-		if (!(ufs_page->part[i].flags & BLOCK_PART_UNIT) && strncmp((const char *)ufs_page->part[i].name, "darwin", 7) == 0) {
+		if (!(ufs_page->part[i].flags & BLOCK_PART_UNIT) && strcmp((const char *)ufs_page->part[i].name, UFS_OWN_NAME) == 0) {
 			(void)hakios_media_publish("disk0", ufs_page->part[i].blocks * ufs_page->part[i].block_size,
 			    ufs_page->part[i].block_size, ufs_bmajor, (int)i);
 			break;
@@ -2091,7 +2093,7 @@ hakios_ufs_init(void)
 		for (uint32_t i = 0; offered != 0 && i < ufs_parts; i++) {
 			const char *why = NULL;
 
-			if (strncmp((const char *)ufs_page->part[i].name, "darwin", 7) != 0) {
+			if (strcmp((const char *)ufs_page->part[i].name, UFS_OWN_NAME) != 0) {
 				continue;
 			}
 			if (i != offered - 1) {
@@ -2111,17 +2113,17 @@ hakios_ufs_init(void)
 				why = "its blocks are not 4096 bytes";
 			}
 			if (why != NULL) {
-				printf("ufs: darwin: no write will be asked for: %s\n", why);
+				printf("ufs: %s: no write will be asked for: %s\n", UFS_OWN_NAME, why);
 				continue;
 			}
 			ufs_write_part = (int)i;
 		}
 		if (ufs_write_part >= 0) {
-			printf("ufs: /dev/rufs_darwin takes writes, whole blocks from %llu on (%llu MB of it); "
-			    "everything else of the storage is read only\n", UFS_WRITE_FIRST,
+			printf("ufs: /dev/rufs_%s takes writes, whole blocks from %llu on (%llu MB of it); "
+			    "everything else of the storage is read only\n", UFS_OWN_NAME, UFS_WRITE_FIRST,
 			    (UFS_DARWIN_BLOCKS - UFS_WRITE_FIRST) * 4096 >> 20);
 		} else {
-			printf("ufs: nothing takes writes: darwin is not among the partitions\n");
+			printf("ufs: nothing takes writes: %s is not among the partitions\n", UFS_OWN_NAME);
 		}
 	}
 
@@ -2186,7 +2188,7 @@ hakios_ufs_init(void)
 	 * on. Its writes through this kernel's own driver into that window alone (ufs_var_native=0: through the
 	 * loader), when the driver is in and knows darwin's unit.
 	 */
-	if (ufs_write_part >= 0) {
+	if (ufs_write_part >= 0 && ufs_page->part[ufs_write_part].blocks > UFS_VAR_FIRST) {
 		uint32_t native = 1;
 
 		(void)devfs_make_node(makedev(ufs_bmajor, UFS_VAR_MINOR), DEVFS_BLOCK, UID_ROOT, GID_OPERATOR, 0640, "ufs_darwin_var");
@@ -2200,8 +2202,8 @@ hakios_ufs_init(void)
 			ufs_var_native = ufshc_set_write_window(ufs_var_lun, ufs_var_lba,
 			    first + ufs_page->part[ufs_write_part].blocks) == 0;
 		}
-		printf("ufs: /dev/ufs_darwin_var: the data volume, darwin's blocks %llu..%llu (%llu MB), written %s\n",
-		    UFS_VAR_FIRST, (uint64_t)ufs_page->part[ufs_write_part].blocks - 1, ufs_var_bytes() >> 20,
+		printf("ufs: /dev/ufs_darwin_var: the data volume, %s's blocks %llu..%llu (%llu MB), written %s\n",
+		    UFS_OWN_NAME, UFS_VAR_FIRST, (uint64_t)ufs_page->part[ufs_write_part].blocks - 1, ufs_var_bytes() >> 20,
 		    ufs_var_native ? "by this kernel's own driver, into that window only" : "through the loader");
 	}
 
