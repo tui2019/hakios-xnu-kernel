@@ -101,7 +101,7 @@ jobs:
           done
           echo "== loader_own_partition_test"
           cc -std=gnu11 -Wall -Wextra -Wno-unknown-pragmas -Wno-unused-parameter -O2 \
-            -Iarch/arm64/boot/src -I"$WORK/boards" \
+            -Iarch/arm64/boot -Iarch/arm64/boot/src -I"$WORK/boards" \
             workbench/loader_own_partition_test.c -o "$WORK/loader_own_partition_test"
           for sc in $("$WORK/loader_own_partition_test"); do
             timeout 30 "$WORK/loader_own_partition_test" "$sc"
