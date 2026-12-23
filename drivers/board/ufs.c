@@ -1975,7 +1975,12 @@ ufs_watch_loader(void *param __unused, wait_result_t wr __unused)
 			continue;
 		}
 		if (++quiet >= 3 && !said) {
-			uint64_t now = __builtin_arm_rsr64("CNTVCT_EL0"), at = ufs_watch->stage_at, freq = ufs_watch->freq;
+#if defined(__arm64__) || defined(__aarch64__)
+			uint64_t now = __builtin_arm_rsr64("CNTVCT_EL0");
+#else
+			uint64_t now = 0;
+#endif
+			uint64_t at = ufs_watch->stage_at, freq = ufs_watch->freq;
 			uint32_t stage = ufs_watch->stage, detail = ufs_watch->detail;
 
 			said = true;
