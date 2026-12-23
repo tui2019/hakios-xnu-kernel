@@ -18,6 +18,7 @@
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
 #include <sys/board/input.h>
+#include <sys/errno.h>
 #include <sys/systm.h>
 
 #include "kernel.h"
@@ -250,4 +251,92 @@ hakios_ddr_init(bool with_cpufreq)
 	} else if (level == 2) {
 		ddr_raise();
 	}
+}
+
+/*
+ * Explicit DDR bandwidth vote (used by adreno_a618.c during ZAP shader bring-up and GPU reporting):
+ * votes `vote` (1..16383) on MC0 and SH0 plus ACV_APPS via the board's cmd-db and shared RPMh RSC.
+ */
+int
+hakios_rpmh_ddr_vote(uint32_t vote, bool send)
+{
+	uint32_t cap = 0;
+	const char *problem = NULL;
+
+	if (vote == 0 || vote > 0x3fffu) {
+		return EINVAL;
+	}
+	if (hakios_board()->rpmh.cmd_db == 0 || hakios_board()->rpmh.rsc == 0) {
+		return ENODEV;
+	}
+	if (PE_parse_boot_argn("ddr_cap", &cap, sizeof(cap)) && cap >= 1 && cap < vote) {
+		tell("rpmh: DDR vote %u capped at %u (ddr_cap)\n", vote, cap);
+		vote = cap;
+	}
+	ddr_mc0 = cmd_db_address("MC0");
+	ddr_sh0 = cmd_db_address("SH0");
+	ddr_acv = cmd_db_address("ACV");
+	if (ddr_mc0 == 0 || ddr_sh0 == 0 || ddr_acv == 0) {
+		tell("rpmh: DDR BCM lookup failed (MC0 %#x, SH0 %#x, ACV %#x)\n", ddr_mc0, ddr_sh0, ddr_acv);
+		return ENODEV;
+	}
+	if (send) {
+		if (ddr_rsc == 0) {
+			ddr_rsc = ml_io_map(hakios_board()->rpmh.rsc, RSC_SIZE);
+		}
+		hakios_rpmh_lock();
+		problem = ddr_vote(vote);
+		hakios_rpmh_unlock();
+		if (problem == NULL || strcmp(problem, RPMH_SAYS_NO_ANSWER) == 0) {
+			ddr_voted = true;
+		}
+	}
+	tell("rpmh: DDR bandwidth %s %u on MC0 %#x, SH0 %#x, ACV %#x: %s\n",
+	    send ? "vote" : "lookup", vote, ddr_mc0, ddr_sh0, ddr_acv, problem == NULL ? "ok" : problem);
+	return problem == NULL ? 0 : EIO;
+}
+
+/*
+ * Crypto engine interconnect path to memory, required by TrustZone PAS calls (e.g. Adreno 618 ZAP load):
+ * CE0 -> aggre2_noc (SN11 on SM7150, SN9 on SM7125/SC7180) -> SN0 (gemnoc).
+ */
+int
+hakios_rpmh_crypto_vote(uint32_t vote)
+{
+	uint32_t ce0, aggre2, sn0;
+	uint32_t address[3], data[3];
+	const char *aggre2_name = "SN11";
+	const char *problem;
+
+	if (vote == 0 || vote > 0x3fffu) {
+		return EINVAL;
+	}
+	if (hakios_board()->rpmh.cmd_db == 0 || hakios_board()->rpmh.rsc == 0) {
+		return ENODEV;
+	}
+	ce0 = cmd_db_address("CE0");
+	aggre2 = cmd_db_address("SN11");
+	if (aggre2 == 0) {
+		aggre2_name = "SN9";
+		aggre2 = cmd_db_address("SN9");
+	}
+	sn0 = cmd_db_address("SN0");
+	if (ce0 == 0 || aggre2 == 0 || sn0 == 0) {
+		tell("rpmh: crypto BCM lookup failed (CE0 %#x, %s %#x, SN0 %#x)\n", ce0, aggre2_name, aggre2, sn0);
+		return ENODEV;
+	}
+	if (ddr_rsc == 0) {
+		ddr_rsc = ml_io_map(hakios_board()->rpmh.rsc, RSC_SIZE);
+	}
+	address[0] = ce0;
+	address[1] = aggre2;
+	address[2] = sn0;
+	data[0] = data[1] = data[2] = BCM_VOTE(vote, vote);
+
+	hakios_rpmh_lock();
+	problem = ddr_rpmh_send(address, data, 3);
+	hakios_rpmh_unlock();
+	tell("rpmh: crypto bandwidth vote %u on CE0 %#x, %s %#x, SN0 %#x: %s\n",
+	    vote, ce0, aggre2_name, aggre2, sn0, problem == NULL ? "ok" : problem);
+	return problem == NULL ? 0 : EIO;
 }

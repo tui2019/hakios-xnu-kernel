@@ -124,6 +124,10 @@ hakios_rpmh_send_rsc(vm_offset_t rsc, uint32_t tcs_offset, const uint32_t *addre
 void hakios_rpmh_lock(void);
 void hakios_rpmh_unlock(void);
 
+/* explicit DDR and crypto interconnect votes (bsd/dev/board/ddr.c) */
+int hakios_rpmh_ddr_vote(uint32_t vote, bool send);
+int hakios_rpmh_crypto_vote(uint32_t vote);
+
 /*
  * hakios_rpmh_send_rsc() under hakios_rpmh_lock(), as every driver that asks RPMh for something had it
  * written out: the lock is not taken when `leaving' (on the way back to the loader the other cores are
