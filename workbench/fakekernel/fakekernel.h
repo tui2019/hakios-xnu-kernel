@@ -108,13 +108,12 @@ typedef int boolean_t;
 #ifndef TRUE
 #define TRUE                            1
 #define FALSE                           0
-#ifndef TUNABLE
-#define TUNABLE(type_t, var, key, default_value) type_t var = (default_value)
-#endif
-
 #endif
 /* memory of the kernel's map in one piece (vm/vm_kern.h): the host's, aligned; the map and the flags are not looked at */
 #define PAGE_SIZE                       16384
+#define PAGE_SHIFT                      14
+typedef uint32_t ppnum_t;
+boolean_t pmap_valid_page(ppnum_t pn);
 #define PAGE_MASK                       (PAGE_SIZE - 1)
 #define round_page(x)                   (((x) + PAGE_MASK) & ~(vm_offset_t)PAGE_MASK)
 #define KMA_ZERO                        0x1
@@ -377,10 +376,6 @@ typedef uint64_t user_addr_t;
 #define USER_ADDR_NULL                  ((user_addr_t)0)
 #ifndef EAUTH
 #define EAUTH                           80
-#ifndef TUNABLE
-#define TUNABLE(type_t, var, key, default_value) type_t var = (default_value)
-#endif
-
 #endif
 int copyin(user_addr_t from, void *to, size_t length);
 int copyout(const void *from, user_addr_t to, size_t length);

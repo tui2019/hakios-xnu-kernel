@@ -1049,3 +1049,10 @@ set_as_root(const char *name, int32_t value)
 		*(volatile int32_t *)oid->arg1 = value;
 	}
 }
+
+boolean_t
+pmap_valid_page(ppnum_t pn)
+{
+	(void)pn;
+	return TRUE;
+}
