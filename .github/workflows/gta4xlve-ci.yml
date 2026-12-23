@@ -22,9 +22,13 @@ jobs:
           ref: main
           path: device-gta4xlve
 
-      - name: Install gawk and verify Xcode iPhoneOS SDK
+      - name: Install gawk/xz and verify Xcode iPhoneOS SDK + Python >= 3.12
         run: |
-          brew install gawk
+          brew install gawk xz
+          if ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)'; then
+            brew install python@3.12
+            echo "$(brew --prefix python@3.12)/libexec/bin" >> "$GITHUB_PATH"
+          fi
           xcode-select -p
           xcrun --sdk iphoneos --show-sdk-path
           python3 --version
@@ -42,7 +46,8 @@ jobs:
           TOOLCHAIN: apple
         run: |
           kernel/build.sh
-          KERNEL_BIN=$(ls -1 ../xnu-*/BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837 | head -n 1)
+          KERNEL_BIN=$(ls -1 ../xnu-*/BUILD/obj/mach.development.bcm2837 2>/dev/null | head -n 1)
+          [ -s "$KERNEL_BIN" ] || KERNEL_BIN=$(ls -1 ../xnu-*/BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837 | head -n 1)
           test -s "$KERNEL_BIN"
           mkdir -p out/xnu-kernel
           cp "$KERNEL_BIN" out/xnu-kernel/mach.development.bcm2837
@@ -163,13 +168,14 @@ jobs:
         working-directory: kernel
         run: |
           tools/qemu-kernel.sh \
-            --seconds 90 \
+            --seconds 180 \
             --log out/gta4xlve-prototype/qemu-xnu-boot.log \
-            out/gta4xlve-prototype/mach.development.bcm2837 || true
+            --screen out/gta4xlve-prototype/qemu-xnu-screen.png \
+            out/gta4xlve-prototype/mach.development.bcm2837
           echo "=== QEMU XNU Boot Log (last 80 lines) ==="
           tail -n 80 out/gta4xlve-prototype/qemu-xnu-boot.log
-          grep -qE "Darwin Kernel Version|rooting via boot-uuid|bsd_init|Still waiting for root device|hakios:" \
-            out/gta4xlve-prototype/qemu-xnu-boot.log
+          grep -q "Waiting on <dict" out/gta4xlve-prototype/qemu-xnu-boot.log
+          ! grep -q "panic(" out/gta4xlve-prototype/qemu-xnu-boot.log
 
       - name: Upload full SM-P613 XNU + OpenDuet prototype bundle
         uses: actions/upload-artifact@v4
@@ -183,3 +189,4 @@ jobs:
             kernel/out/gta4xlve-prototype/boot-gta4xlve-xnu.img
             kernel/out/gta4xlve-prototype/dtbo-gta4xlve-fixups.img
             kernel/out/gta4xlve-prototype/qemu-xnu-boot.log
+            kernel/out/gta4xlve-prototype/qemu-xnu-screen.png
