@@ -69,7 +69,15 @@ jobs:
         working-directory: kernel
         run: |
           kernel/verify.sh
-          kernel/syntax-check.sh
+          kernel/syntax-check.sh \
+            bsd/dev/board/adreno_a618.c \
+            bsd/dev/board/adreno.c \
+            osfmk/arm64/gic_v3_irq.c \
+            bsd/dev/board/board.c \
+            bsd/dev/board/buttons.c \
+            bsd/dev/board/cpufreq.c \
+            bsd/dev/board/ufs.c \
+            bsd/dev/board/ufshc.c
 
       - name: Build OpenDuet UEFI shim and HakiOS loader.efi
         working-directory: kernel
