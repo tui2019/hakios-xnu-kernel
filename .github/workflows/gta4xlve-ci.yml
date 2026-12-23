@@ -91,8 +91,8 @@ jobs:
           sys.path.insert(0, str(Path("boot/opencore").resolve()))
           from Library import OcDuetLib
           out = Path("out/gta4xlve-prototype/OpenDuet.bin")
-          duet = OcDuetLib.build(out)
-          print(f"Built OpenDuet.bin: {len(duet)} bytes")
+          OcDuetLib.build(out)
+          print(f"Built OpenDuet.bin: {out.stat().st_size} bytes")
           PY
 
       - name: Boot-test loader.efi under UEFI in QEMU aarch64
@@ -109,7 +109,8 @@ jobs:
           sys.path.insert(0, str(Path("boot/opencore").resolve()))
           from Library import OcDuetLib
           duet = Path("out/gta4xlve-prototype/OpenDuet.bin").read_bytes()
-          configured = OcDuetLib.configure(duet, (0x9C000000, 1200, 2000, 4800), 0)
+          # FB tuple is (base, width, height, stride_in_pixels)
+          configured = OcDuetLib.configure(duet, (0x9C000000, 1200, 2000, 1200), 0)
           Path("out/gta4xlve-prototype/OpenDuet-gta4xlve.bin").write_bytes(configured)
           PY
           python3 "$GITHUB_WORKSPACE/device-gta4xlve/tools/mk-samsung-recovery.py" \
