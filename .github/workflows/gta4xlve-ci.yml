@@ -27,7 +27,7 @@ jobs:
           for attempt in 1 2 3; do
             if sudo timeout 240 apt-get update -q &&
                sudo timeout 240 apt-get install -y -q \
-                 gcc-aarch64-linux-gnu qemu-user shellcheck clang lld llvm \
+                 gcc-aarch64-linux-gnu qemu-user clang lld llvm \
                  zlib1g-dev libssl-dev device-tree-compiler \
                  qemu-system-arm qemu-efi-aarch64; then
               exit 0
@@ -40,15 +40,15 @@ jobs:
         working-directory: kernel
         run: |
           tools/device.py add --from "$GITHUB_WORKSPACE/device-gta4xlve"
-          tools/boards.py check
+          make boards-check kconfig-check docs-check
           tools/boards.py doctor gta4xlve || true
           tools/boards.py gen
 
-      - name: Run HakiOS host checks and QEMU loader boot test
+      - name: Run HakiOS host unit tests and QEMU UEFI loader boot test
         working-directory: kernel
-        run: make check
+        run: make test
 
-      - name: Verify XNU kernel tree assembly and C syntax check (including adreno_a618 and vtimer_intid)
+      - name: Verify XNU kernel tree assembly and C syntax check (adreno_a618 + vtimer_intid)
         working-directory: kernel
         run: |
           kernel/verify.sh
@@ -59,7 +59,7 @@ jobs:
         run: |
           mkdir -p out/gta4xlve-prototype
           arch/arm64/boot/build.sh
-          cp arch/arm64/boot/build/loader.efi out/gta4xlve-prototype/loader.efi
+          cp arch/arm64/boot/loader.efi out/gta4xlve-prototype/loader.efi
           python3 - <<'PY'
           import sys
           from pathlib import Path
@@ -79,7 +79,6 @@ jobs:
           sys.path.insert(0, str(Path("boot/opencore").resolve()))
           from Library import OcDuetLib
           duet = Path("out/gta4xlve-prototype/OpenDuet.bin").read_bytes()
-          # Configure OpenDuet for SM-P613 framebuffer: 1200x2000 @ 0x9c000000, stride 4800
           configured = OcDuetLib.configure(duet, (0x9C000000, 1200, 2000, 4800), 0)
           Path("out/gta4xlve-prototype/OpenDuet-gta4xlve.bin").write_bytes(configured)
           PY
@@ -88,7 +87,7 @@ jobs:
             --overlay-dts "$GITHUB_WORKSPACE/device-gta4xlve/dtbo/overlay-gta4xlve-fixups.dts" \
             --out out/gta4xlve-prototype/recovery-openduet-prototype.img
 
-      - name: Boot-test OpenDuet in QEMU aarch64
+      - name: Boot-test OpenDuet in QEMU aarch64 (Cortex-A76)
         working-directory: kernel
         run: |
           python3 - <<'PY'
@@ -97,11 +96,10 @@ jobs:
           sys.path.insert(0, str(Path("boot/opencore").resolve()))
           from Library import OcDuetLib
           duet = Path("out/gta4xlve-prototype/OpenDuet.bin").read_bytes()
-          # Configure with QEMU PL011 UART @ 0x09000000
           q = OcDuetLib.configure(duet, None, 0, uart=0x09000000)
           Path("out/gta4xlve-prototype/OpenDuet-qemu.bin").write_bytes(q)
           PY
-          timeout 15 qemu-system-aarch64 -M virt -cpu cortex-a57 -m 2048 -nographic \
+          timeout 15 qemu-system-aarch64 -M virt -cpu cortex-a76 -m 2048 -nographic \
             -kernel out/gta4xlve-prototype/OpenDuet-qemu.bin \
             > out/gta4xlve-prototype/qemu-openduet.log 2>&1 || true
           cat out/gta4xlve-prototype/qemu-openduet.log
