@@ -108,6 +108,10 @@ typedef int boolean_t;
 #ifndef TRUE
 #define TRUE                            1
 #define FALSE                           0
+#ifndef TUNABLE
+#define TUNABLE(type_t, var, key, default_value) type_t var = (default_value)
+#endif
+
 #endif
 /* memory of the kernel's map in one piece (vm/vm_kern.h): the host's, aligned; the map and the flags are not looked at */
 #define PAGE_SIZE                       16384
@@ -373,6 +377,10 @@ typedef uint64_t user_addr_t;
 #define USER_ADDR_NULL                  ((user_addr_t)0)
 #ifndef EAUTH
 #define EAUTH                           80
+#ifndef TUNABLE
+#define TUNABLE(type_t, var, key, default_value) type_t var = (default_value)
+#endif
+
 #endif
 int copyin(user_addr_t from, void *to, size_t length);
 int copyout(const void *from, user_addr_t to, size_t length);
@@ -414,4 +422,8 @@ void set(const char *name, uint32_t value);
 void set_as_root(const char *name, int32_t value);
 int try_as_root(const char *name, int32_t value);       /* the same, with what the sysctl's handler answered (an errno) */
 uint64_t get64(const char *name);                       /* a 64-bit counter (SYSCTL_QUAD) */
+#ifndef TUNABLE
+#define TUNABLE(type_t, var, key, default_value) type_t var = (default_value)
+#endif
+
 #endif
