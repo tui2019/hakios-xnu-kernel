@@ -9,61 +9,9 @@ permissions:
   contents: read
 
 jobs:
-  build-xnu-macos:
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          path: kernel
-      - uses: actions/checkout@v5
-        with:
-          repository: tui2019/hakios-gta4xlve
-          ref: main
-          path: device-gta4xlve
-
-      - name: Install gawk/xz and verify Xcode iPhoneOS SDK + Python >= 3.12
-        run: |
-          brew install gawk xz
-          if ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)'; then
-            brew install python@3.12
-            echo "$(brew --prefix python@3.12)/libexec/bin" >> "$GITHUB_PATH"
-          fi
-          xcode-select -p
-          xcrun --sdk iphoneos --show-sdk-path
-          python3 --version
-
-      - name: Import gta4xlve device package
-        working-directory: kernel
-        run: |
-          tools/device.py add --from "$GITHUB_WORKSPACE/device-gta4xlve"
-          tools/boards.py check
-          tools/boards.py gen
-
-      - name: Build full bootable XNU 12377.121.6 kernel (mach.development.bcm2837)
-        working-directory: kernel
-        env:
-          TOOLCHAIN: apple
-        run: |
-          kernel/build.sh
-          KERNEL_BIN=$(ls -1 ../xnu-*/BUILD/obj/mach.development.bcm2837 2>/dev/null | head -n 1)
-          [ -s "$KERNEL_BIN" ] || KERNEL_BIN=$(ls -1 ../xnu-*/BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837 | head -n 1)
-          test -s "$KERNEL_BIN"
-          mkdir -p out/xnu-kernel
-          cp "$KERNEL_BIN" out/xnu-kernel/mach.development.bcm2837
-          ls -lh out/xnu-kernel/mach.development.bcm2837
-          file out/xnu-kernel/mach.development.bcm2837
-
-      - name: Upload compiled XNU Mach-O kernel
-        uses: actions/upload-artifact@v4
-        with:
-          name: gta4xlve-xnu-kernel
-          path: kernel/out/xnu-kernel/mach.development.bcm2837
-
-  package-and-qemu-test:
-    needs: build-xnu-macos
+  build-and-qemu-test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
         with:
@@ -74,24 +22,57 @@ jobs:
           ref: main
           path: device-gta4xlve
 
-      - name: Download compiled XNU Mach-O kernel
-        uses: actions/download-artifact@v4
-        with:
-          name: gta4xlve-xnu-kernel
-          path: kernel/out/xnu-kernel
-
-      - name: Install build and QEMU tools
+      - name: Install build, Clang 19/20, and QEMU tools
         run: |
           for attempt in 1 2 3; do
             if sudo timeout 240 apt-get update -q &&
                sudo timeout 240 apt-get install -y -q \
-                 clang lld llvm zlib1g-dev libssl-dev device-tree-compiler \
+                 build-essential git curl clang lld llvm python3 perl xz-utils \
+                 flex bison m4 autoconf automake gawk \
+                 zlib1g-dev libssl-dev device-tree-compiler \
                  qemu-system-arm qemu-efi-aarch64; then
-              exit 0
+              break
             fi
+            [ "$attempt" -eq 3 ] && exit 1
             sleep $((attempt * 20))
           done
-          exit 1
+          if sudo apt-get install -y -q clang-20 lld-20 llvm-20; then
+            echo "XNU_CLANG_DIR=/usr/lib/llvm-20/bin" >> "$GITHUB_ENV"
+          else
+            sudo apt-get install -y -q clang-19 lld-19 llvm-19
+            echo "XNU_CLANG_DIR=/usr/lib/llvm-19/bin" >> "$GITHUB_ENV"
+          fi
+          echo "THEOS=$GITHUB_WORKSPACE/theos" >> "$GITHUB_ENV"
+
+      - name: Cache Theos Linux cctools toolchain + iPhoneOS16.5.sdk
+        id: theos-cache
+        uses: actions/cache@v4
+        with:
+          path: theos
+          key: theos-cctools-ios16.5-v1
+
+      - name: Fetch Theos Linux cctools (ld64) and iPhoneOS16.5.sdk
+        if: steps.theos-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$THEOS/toolchain/linux" "$THEOS/sdks"
+          curl -fSL --retry 3 \
+            https://github.com/L1ghtmann/llvm-project/releases/download/test-210562a/iOSToolchain-x86_64.tar.xz \
+            -o "$GITHUB_WORKSPACE/iOSToolchain-x86_64.tar.xz"
+          tar -xJf "$GITHUB_WORKSPACE/iOSToolchain-x86_64.tar.xz" -C "$THEOS/toolchain/linux"
+          rm -f "$GITHUB_WORKSPACE/iOSToolchain-x86_64.tar.xz"
+          if [ ! -x "$THEOS/toolchain/linux/iphone/bin/ld" ] && [ -x "$THEOS/toolchain/linux/linux/iphone/bin/ld" ]; then
+            mv "$THEOS/toolchain/linux/linux/iphone" "$THEOS/toolchain/linux/iphone"
+          fi
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks "$GITHUB_WORKSPACE/theos-sdks"
+          git -C "$GITHUB_WORKSPACE/theos-sdks" sparse-checkout set iPhoneOS16.5.sdk
+          mv "$GITHUB_WORKSPACE/theos-sdks/iPhoneOS16.5.sdk" "$THEOS/sdks/iPhoneOS16.5.sdk"
+          rm -rf "$GITHUB_WORKSPACE/theos-sdks"
+
+      - name: Verify Theos cctools ld64 and Clang version
+        run: |
+          "$XNU_CLANG_DIR/clang" --version | head -n 2
+          ls -la "$THEOS/toolchain/linux/iphone/bin/ld" "$THEOS/sdks/iPhoneOS16.5.sdk/usr/include"
+          "$THEOS/toolchain/linux/iphone/bin/ld" -v || true
 
       - name: Import gta4xlve device package and run targeted tests (including iPadOS wallpaper tests)
         working-directory: kernel
@@ -119,11 +100,23 @@ jobs:
             done
           done
 
+      - name: Build full bootable XNU 12377.121.6 kernel (mach.development.bcm2837, Theos cctools ld64)
+        working-directory: kernel
+        env:
+          TOOLCHAIN: cctools
+        run: |
+          kernel/build.sh
+          KERNEL_BIN=$(ls -1 ../xnu-*/BUILD/obj/mach.development.bcm2837 2>/dev/null | head -n 1)
+          [ -s "$KERNEL_BIN" ] || KERNEL_BIN=$(ls -1 ../xnu-*/BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837 | head -n 1)
+          test -s "$KERNEL_BIN"
+          mkdir -p out/gta4xlve-prototype
+          cp "$KERNEL_BIN" out/gta4xlve-prototype/mach.development.bcm2837
+          ls -lh out/gta4xlve-prototype/mach.development.bcm2837
+          file out/gta4xlve-prototype/mach.development.bcm2837
+
       - name: Build OpenDuet UEFI shim, loader.efi, and gta4xlve XNUP payload
         working-directory: kernel
         run: |
-          mkdir -p out/gta4xlve-prototype
-          cp out/xnu-kernel/mach.development.bcm2837 out/gta4xlve-prototype/mach.development.bcm2837
           arch/arm64/boot/build.sh
           cp arch/arm64/boot/loader.efi out/gta4xlve-prototype/loader.efi
           python3 - <<'PY'
