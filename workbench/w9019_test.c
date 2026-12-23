@@ -83,6 +83,18 @@ hover_and_leave(void)
 	CHECK(w9019_parse_coord(pkt, &tf, &s), "hover parsed");
 	CHECK(s.in_range && !s.tip_down && s.height == 200, "hover state");
 
+	/* Also verify W9021 (WEZ01 @ 0x56) 32-byte query buffer with COM_QUERY_POS=16 */
+	uint8_t q9021[W9021_QUERY_BUFFER];
+	struct w9019_query_info info21;
+	memset(q9021, 0, sizeof(q9021));
+	q9021[W9021_QUERY_POS + 0] = W9019_QUERY_HEADER_MAGIC;
+	q9021[W9021_QUERY_POS + 1] = 22400 >> 8; q9021[W9021_QUERY_POS + 2] = 22400 & 0xff;
+	q9021[W9021_QUERY_POS + 3] = 13440 >> 8; q9021[W9021_QUERY_POS + 4] = 13440 & 0xff;
+	q9021[W9021_QUERY_POS + 5] = 4095 >> 8;  q9021[W9021_QUERY_POS + 6] = 4095 & 0xff;
+	q9021[W9021_QUERY_POS + 9] = W9019_MPU_W9021;
+	CHECK(wacom_parse_query_at(q9021, sizeof(q9021), W9021_QUERY_POS, &info21), "w9021 query parsed");
+	CHECK(info21.mpu_ver == W9019_MPU_W9021 && info21.max_x == 22400 && info21.max_y == 13440, "w9021 fields");
+
 	/* Pen leaves range (rdy=0) */
 	pkt[0] = 0x00;
 	CHECK(w9019_parse_coord(pkt, &tf, &s), "leave parsed");

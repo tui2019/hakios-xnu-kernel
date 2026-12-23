@@ -1,8 +1,9 @@
 /*
- * Wacom W9019 EMR S Pen I2C protocol parser and axis transforms.
- * Verified verbatim against SM-P613 (gta4xlvewifi) mainline Linux 7.3 driver:
- *   drivers/input/w9019/wacom_i2c.c, wacom_dev.h, wacom_reg.h
- *   arch/arm64/boot/dts/qcom/sm7125-samsung-gta4xlvewifi.dts (&i2c7 w9019@54)
+ * Wacom W9019 / W9021 (WEZ01) EMR S Pen I2C protocol parser and axis transforms.
+ * Verified verbatim against SM-P613 (gta4xlvewifi) stock 4.14 and mainline 7.3 drivers:
+ *   drivers/input/w9019/wacom_i2c.c, wacom_dev.h, wacom_reg.h  (W9019 @ 0x54, coord=13, query_pos=14, buf=29)
+ *   drivers/input/wacom/wacom_i2c.c, wacom_dev.h, wacom_reg.h  (W9021 @ 0x56, coord=16, query_pos=16, buf=32)
+ *   arch/arm64/boot/dts/samsung/gta4xlve/atoll-sec-gta4xlve-input-common.dtsi (&qupv3_se7_i2c)
  */
 #ifndef HAKIOS_W9019_PROTOCOL_H
 #define HAKIOS_W9019_PROTOCOL_H
@@ -11,11 +12,13 @@
 #include <stdint.h>
 
 #define W9019_I2C_ADDR                  0x54u
+#define W9021_I2C_ADDR                  0x56u
 #define W9019_COM_QUERY                 0x2Au
 #define W9019_COM_SAMPLERATE_STOP       0x30u
 #define W9019_COM_SAMPLERATE_START      0x31u
 #define W9019_COM_SURVEY_EXIT           0x2Du
 
+/* W9019 packet geometry */
 #define W9019_COORD_NUM                 13u
 #define W9019_RESERVED_NUM              1u
 #define W9019_QUERY_NUM                 15u
@@ -23,8 +26,33 @@
 #define W9019_QUERY_BUFFER              (W9019_QUERY_POS + W9019_QUERY_NUM)    /* 29 */
 #define W9019_COORD_PACKET_LEN          (W9019_COORD_NUM + 1u)                 /* 14 */
 
+/* W9021 (WEZ01) packet geometry (COM_RESERVED_NUM = 0) */
+#define W9021_COORD_NUM                 16u
+#define W9021_RESERVED_NUM              0u
+#define W9021_QUERY_NUM                 16u
+#define W9021_QUERY_POS                 (W9021_COORD_NUM + W9021_RESERVED_NUM) /* 16 */
+#define W9021_QUERY_BUFFER              (W9021_QUERY_POS + W9021_QUERY_NUM)    /* 32 */
+#define W9021_COORD_PACKET_LEN          (W9021_COORD_NUM + 1u)                 /* 17 */
+
+#define WACOM_MAX_QUERY_BUFFER          W9021_QUERY_BUFFER
+#define WACOM_MAX_COORD_PACKET_LEN      W9021_COORD_PACKET_LEN
+
 #define W9019_QUERY_HEADER_MAGIC        0x0Fu
 #define W9019_MPU_W9019                 0x43u
+#define W9019_MPU_W9021                 0x45u
+
+struct wacom_chip_geom {
+	const char *name;
+	uint8_t     i2c_addr;
+	uint8_t     coord_packet_len;
+	uint8_t     query_pos;
+	uint8_t     query_buf_len;
+};
+
+static const struct wacom_chip_geom wacom_sm_p613_chips[] = {
+	{ "w9019", W9019_I2C_ADDR, W9019_COORD_PACKET_LEN, W9019_QUERY_POS, W9019_QUERY_BUFFER },
+	{ "w9021", W9021_I2C_ADDR, W9021_COORD_PACKET_LEN, W9021_QUERY_POS, W9021_QUERY_BUFFER },
+};
 
 struct w9019_query_info {
 	uint16_t max_x;
@@ -55,12 +83,16 @@ struct w9019_sample {
 	int8_t   tilt_x, tilt_y;/* -63..+63 */
 };
 
-/* Parse 29-byte COM_QUERY response. Returns false if query header != 0x0F. */
+/* Parse COM_QUERY response at the chip's query_pos offset. Returns false if header != 0x0F. */
 static inline bool
-w9019_parse_query(const uint8_t buf[W9019_QUERY_BUFFER], struct w9019_query_info *out)
+wacom_parse_query_at(const uint8_t *buf, uint32_t buf_len, uint32_t query_pos, struct w9019_query_info *out)
 {
-	const uint8_t *q = buf + W9019_QUERY_POS;
+	const uint8_t *q;
 
+	if (query_pos + 14u > buf_len) {
+		return false;
+	}
+	q = buf + query_pos;
 	if (q[0] != W9019_QUERY_HEADER_MAGIC) {
 		return false;
 	}
@@ -76,9 +108,16 @@ w9019_parse_query(const uint8_t buf[W9019_QUERY_BUFFER], struct w9019_query_info
 	return out->max_x != 0 && out->max_y != 0;
 }
 
-/* Parse 14-byte coordinate packet and apply SM-P613 origin/invert/xy_switch transform. */
+/* Parse 29-byte W9019 COM_QUERY response. */
 static inline bool
-w9019_parse_coord(const uint8_t data[W9019_COORD_PACKET_LEN], const struct w9019_transform *tf,
+w9019_parse_query(const uint8_t buf[W9019_QUERY_BUFFER], struct w9019_query_info *out)
+{
+	return wacom_parse_query_at(buf, W9019_QUERY_BUFFER, W9019_QUERY_POS, out);
+}
+
+/* Parse W9019 (14-byte) or W9021 (17-byte) coordinate packet (first 10 bytes identical). */
+static inline bool
+w9019_parse_coord(const uint8_t *data, const struct w9019_transform *tf,
     struct w9019_sample *out)
 {
 	int32_t x, y, lim_x, lim_y;

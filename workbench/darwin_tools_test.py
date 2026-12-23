@@ -97,14 +97,15 @@ class Arm64e(unittest.TestCase):
 
 class Pruned(unittest.TestCase):
     def test_what_a_pruned_image_leaves_out(self):
-        for rel in ('Applications/Setup.app/Setup', 'Applications/CollectionsPosterApp.app/x',
+        for rel in ('Applications/Bridge.app/Bridge', 'Applications/CollectionsPosterApp.app/x',
                     'System/Library/Isp/fw.bin', 'System/Library/Fonts/AppFonts/a.ttf',
                     'System/Library/CoreImage/PortraitFilters.cifilter/x.metallib',
                     'System/Library/PrivateFrameworks/CameraEffectsKit.framework/Assets.car'):
             self.assertTrue(mkimage26.pruned(rel), rel)
 
     def test_what_it_keeps(self):
-        for rel in ('Applications/Preferences.app/Preferences', 'Applications/Maps.app/Maps', 'Applications/MapsLike.app/x',
+        for rel in ('Applications/Setup.app/Setup', 'Applications/Preferences.app/Preferences',
+                    'Applications/Maps.app/Maps', 'Applications/MapsLike.app/x',
                     'System/Library/CoreImage/PortraitFilters.cifilter/Info.plist',
                     'System/Library/PrivateFrameworks/CameraEffectsKit.framework/Info.plist',
                     'System/Library/Fonts/Core/SFUI.ttf', 'usr/lib/dyld'):
@@ -335,6 +336,40 @@ class WallpaperIdiom(unittest.TestCase):
             with (wp_root / 'DefaultWallpapers~ipad.plist').open('rb') as f:
                 defaults = plistlib.load(f)
             self.assertEqual(defaults['default']['wallpaperIdentifier'], mkimage26.STRIPE['blue'])
+
+
+class MkIdentityIpad(unittest.TestCase):
+    @staticmethod
+    def _adt_node(props, children=()):
+        out = bytearray(struct.pack('<II', len(props), len(children)))
+        for name, val in props:
+            out += name.encode().ljust(32, b'\0')[:32]
+            out += struct.pack('<I', len(val)) + val + b'\0' * (-len(val) % 4)
+        for ch in children:
+            out += ch
+        return bytes(out)
+
+    def test_ipad_devicetree_without_haptics(self):
+        spec = importlib.util.spec_from_file_location('mkidentity', ROOT / 'arch/arm64/boot/mkidentity.py')
+        mkid = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mkid)
+
+        arm_io = self._adt_node([('name', b'arm-io\0'), ('compatible', b'arm-io,t8101\0')])
+        product = self._adt_node([
+            ('name', b'product\0'),
+            ('product-name', b'iPad\0'),
+            ('artwork-device-subtype', struct.pack('<I', 2360)),
+            ('artwork-scale-factor', struct.pack('<I', 2)),
+        ])
+        root = self._adt_node([('name', b'device-tree\0'), ('model', b'J271AP\0')], [arm_io, product])
+        plat, size, sections = mkid.identity(root)
+        self.assertEqual(plat, 't8101')
+        self.assertEqual(size, (1640, 2360, 2))
+        sec_map = dict(sections)
+        self.assertEqual(sec_map['identity_haptics'], [])
+        self.assertEqual(sec_map['identity_camera'], [])
+        blob = mkid.blob(plat, size, sections)
+        self.assertTrue(blob.startswith(b'IDNT'))
 
 
 if __name__ == '__main__':

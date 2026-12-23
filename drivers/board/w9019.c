@@ -52,6 +52,7 @@
 static struct hakios_geni_i2c w9019_i2c;
 static vm_offset_t w9019_tlmm_north;
 static struct w9019_transform w9019_tf;
+static struct wacom_chip_geom w9019_chip;
 
 static void
 w9019_gpio_cfg(uint32_t pin, uint32_t func, bool output, bool pull_up)
@@ -131,29 +132,33 @@ w9019_enable_avdd(void)
 }
 
 static bool
-w9019_i2c_recv(uint8_t *buf, uint32_t len)
+w9019_i2c_recv_addr(uint8_t addr, uint8_t *buf, uint32_t len)
 {
-	struct hakios_geni_i2c_msg msg = { W9019_I2C_ADDR, true, buf, len };
+	struct hakios_geni_i2c_msg msg = { addr, true, buf, len };
 
 	return hakios_geni_i2c_transfer(&w9019_i2c, &msg, 1) == NULL;
 }
 
 static bool
-w9019_i2c_send_byte(uint8_t cmd)
+w9019_i2c_send_byte_addr(uint8_t addr, uint8_t cmd)
 {
-	struct hakios_geni_i2c_msg msg = { W9019_I2C_ADDR, false, &cmd, 1 };
+	struct hakios_geni_i2c_msg msg = { addr, false, &cmd, 1 };
 
 	return hakios_geni_i2c_transfer(&w9019_i2c, &msg, 1) == NULL;
 }
 
 static bool
-w9019_query(struct w9019_query_info *info)
+w9019_probe_chip(const struct wacom_chip_geom *chip, struct w9019_query_info *info)
 {
-	uint8_t buf[W9019_QUERY_BUFFER];
+	uint8_t buf[WACOM_MAX_QUERY_BUFFER];
 
+	(void)w9019_i2c_send_byte_addr(chip->i2c_addr, W9019_COM_SAMPLERATE_START);
+	sleep_us(50000);
 	for (int attempt = 0; attempt < 5; attempt++) {
 		memset(buf, 0, sizeof(buf));
-		if (w9019_i2c_recv(buf, sizeof(buf)) && w9019_parse_query(buf, info)) {
+		if (w9019_i2c_recv_addr(chip->i2c_addr, buf, chip->query_buf_len) &&
+		    wacom_parse_query_at(buf, chip->query_buf_len, chip->query_pos, info)) {
+			w9019_chip = *chip;
 			return true;
 		}
 		sleep_us(20000);
@@ -164,7 +169,7 @@ w9019_query(struct w9019_query_info *info)
 static void
 w9019_poll_thread(__unused void *parameter, __unused wait_result_t result)
 {
-	uint8_t raw[W9019_COORD_PACKET_LEN];
+	uint8_t raw[WACOM_MAX_COORD_PACKET_LEN];
 	bool was_range = false, was_down = false;
 	uint32_t last_x = 0, last_y = 0;
 	uint16_t disp_max_x = w9019_tf.xy_switch ? w9019_tf.max_y : w9019_tf.max_x;
@@ -175,7 +180,8 @@ w9019_poll_thread(__unused void *parameter, __unused wait_result_t result)
 		if (w9019_irq_active()) {
 			struct w9019_sample s;
 
-			if (w9019_i2c_recv(raw, sizeof(raw)) && w9019_parse_coord(raw, &w9019_tf, &s)) {
+			if (w9019_i2c_recv_addr(w9019_chip.i2c_addr, raw, w9019_chip.coord_packet_len) &&
+			    w9019_parse_coord(raw, &w9019_tf, &s)) {
 				if (s.in_range) {
 					uint32_t sx = w9019_scale_coord(s.x, disp_max_x);
 					uint32_t sy = w9019_scale_coord(s.y, disp_max_y);
@@ -258,10 +264,16 @@ hakios_w9019_init(void)
 		hakios_say("w9019: i2c7 setup failed: %s\n", wrong);
 		return;
 	}
-	(void)w9019_i2c_send_byte(W9019_COM_SAMPLERATE_START);
-	sleep_us(50000);
-	if (!w9019_query(&info)) {
-		hakios_say("w9019: Wacom EMR digitizer @ 0x%02x did not answer query\n", W9019_I2C_ADDR);
+	bool found = false;
+	for (unsigned i = 0; i < sizeof(wacom_sm_p613_chips) / sizeof(wacom_sm_p613_chips[0]); i++) {
+		if (w9019_probe_chip(&wacom_sm_p613_chips[i], &info)) {
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		hakios_say("w9019: Wacom EMR digitizer did not answer query at 0x%02x or 0x%02x\n",
+		    W9019_I2C_ADDR, W9021_I2C_ADDR);
 		return;
 	}
 	w9019_tf.origin_x = 0;
@@ -271,9 +283,9 @@ hakios_w9019_init(void)
 	w9019_tf.x_invert = false;
 	w9019_tf.y_invert = true;
 	w9019_tf.xy_switch = true;
-	hakios_say("w9019: detected MPU=%#04x fw=%#06x max=%ux%u pressure=%u tilt=%u/%u height=%u\n",
-	    info.mpu_ver, info.fw_ver, info.max_x, info.max_y, info.max_pressure,
-	    info.max_tilt_x, info.max_tilt_y, info.max_height);
+	hakios_say("w9019: detected %s @ 0x%02x MPU=%#04x fw=%#06x max=%ux%u pressure=%u tilt=%u/%u height=%u\n",
+	    w9019_chip.name, w9019_chip.i2c_addr, info.mpu_ver, info.fw_ver, info.max_x, info.max_y,
+	    info.max_pressure, info.max_tilt_x, info.max_tilt_y, info.max_height);
 	if (kernel_thread_start(w9019_poll_thread, NULL, &th) == KERN_SUCCESS) {
 		thread_deallocate(th);
 	}
