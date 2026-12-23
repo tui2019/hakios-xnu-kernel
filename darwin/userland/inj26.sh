@@ -26,11 +26,13 @@ cp -R "$US/src/board" "$O/src/"    # (the headers the libraries share with the k
 #   -[SBPolicyAggregator _allowsCapabilityPosterSwitcherWithExplanation:] (16.5's SBMainDisplayPolicyAggregator): a BOOL
 #     and the explanation through its pointer, as on 16.5; on 27.2 the switcher is offered (HAKIOS_POSTER_SWITCHER=1):
 #     with PosterBoard a launch angel again (mkimage26.py) it opens, where 16.5's is black
+DEVICE_FAMILY=${DEVICE_FAMILY:-$(python3 -c "import plistlib, sys; pts = plistlib.load(open(sys.argv[1], 'rb')).get('SupportedProductTypes', []); print('ipad' if any(p.startswith('iPad') for p in pts) else 'iphone')" "$IOS/BuildManifest.plist" 2>/dev/null || echo iphone)}
 SB_DEFS=()
-case $BUILD in
-23G90)	SB_ACTIVATION=0x22450fdc0 SB_SETUP=0x224675b68 SB_SNAPSHOT_FORMAT='' SB_LONG_PRESS='' SB_POSTER='' ;;
-24B119)	SB_ACTIVATION=0x2274356b8 SB_SETUP=0x22757d3fc SB_SNAPSHOT_FORMAT=0x2b42c8d38 SB_LONG_PRESS=0x227922350 SB_POSTER=0x2272817c4 SB_DEFS=(-DHAKIOS_IOS27) ;;   # 27.2: the reason at +0x38 now; the hook passes 0 on
-*)	echo "inj26.sh: no SpringBoard addresses for $BUILD: those hooks will be left alone" >&2
+case "$BUILD:$DEVICE_FAMILY" in
+23G90:*)	SB_ACTIVATION=0x22450fdc0 SB_SETUP=0x224675b68 SB_SNAPSHOT_FORMAT='' SB_LONG_PRESS='' SB_POSTER='' ;;
+24B119:ipad)	SB_ACTIVATION=0x226d8a6b8 SB_SETUP=0x226ed23fc SB_SNAPSHOT_FORMAT=0x2b396ad38 SB_LONG_PRESS=0x227277350 SB_POSTER=0x226bd67c4 SB_DEFS=(-DHAKIOS_IOS27) ;;   # iPad13,18 27.2 (24B119) verified from dyld_shared_cache_arm64e
+24B119:*)	SB_ACTIVATION=0x2274356b8 SB_SETUP=0x22757d3fc SB_SNAPSHOT_FORMAT=0x2b42c8d38 SB_LONG_PRESS=0x227922350 SB_POSTER=0x2272817c4 SB_DEFS=(-DHAKIOS_IOS27) ;;   # iPhone12,1 27.2: the reason at +0x38 now; the hook passes 0 on
+*)	echo "inj26.sh: no SpringBoard addresses for $BUILD ($DEVICE_FAMILY): those hooks will be left alone" >&2
 	SB_ACTIVATION='' SB_SETUP='' SB_SNAPSHOT_FORMAT='' SB_LONG_PRESS='' SB_POSTER='' ;;
 esac
 [ -z "$SB_ACTIVATION" ] || sed_inplace -e "s/0x1c4bc8dfcUL/${SB_ACTIVATION}UL/" -e "s/0x1c4cdd3a4UL/${SB_SETUP}UL/" "$O/src/inject_sb.c"
