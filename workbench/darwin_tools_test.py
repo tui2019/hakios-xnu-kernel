@@ -309,14 +309,14 @@ class WallpaperIdiom(unittest.TestCase):
         wp_root.mkdir(parents=True)
         with (wp_root / 'DefaultWallpapers~ipad.plist').open('wb') as f:
             plistlib.dump({'default': {'wallpaperIdentifier': 7565}}, f)
-        src_wall = wp_root / 'Collections/iPadOS/Wallpapers/7565.820w-1180h@2x~ipad.wallpaper'
+        src_wall = wp_root / 'Collections/iPadOS/Wallpapers/7565.Lake-820w-1180h@2x~ipad.wallpaper'
         src_wall.mkdir(parents=True)
         with (src_wall / 'Wallpaper.plist').open('wb') as f:
             plistlib.dump({
                 'logicalScreenClass': '820w-1180h@2x~ipad',
-                'assets': {'full': '7565.820w-1180h@2x~ipad.heic'},
+                'assets': {'full': '7565.Lake-820w-1180h@2x~ipad.heic'},
             }, f)
-        (src_wall / '7565.820w-1180h@2x~ipad.heic').write_bytes(b'heic')
+        (src_wall / '7565.Lake-820w-1180h@2x~ipad.heic').write_bytes(b'heic')
 
         with mock.patch.object(mkimage26, 'WORK', str(self.dir)), \
                 mock.patch.dict(os.environ, {'WALLPAPER': 'blue'}, clear=False):
@@ -326,12 +326,12 @@ class WallpaperIdiom(unittest.TestCase):
             self.assertEqual(mkimage26.device_idiom(str(self.dir)), 'ipad')
             self.assertEqual(mkimage26.detect_ipsw_wallpaper_class(str(self.dir), 'ipad'), '820w-1180h@2x~ipad')
             mkimage26.stock_wallpapers()
-            dst_wall = wp_root / 'Collections/iPadOS/Wallpapers/7565.600w-1000h@2x~ipad.wallpaper'
+            dst_wall = wp_root / 'Collections/iPadOS/Wallpapers/7565.Lake-600w-1000h@2x~ipad.wallpaper'
             self.assertTrue(dst_wall.is_dir())
             with (dst_wall / 'Wallpaper.plist').open('rb') as f:
                 meta = plistlib.load(f)
             self.assertEqual(meta['logicalScreenClass'], '600w-1000h@2x~ipad')
-            self.assertEqual(meta['assets']['full'], '7565.600w-1000h@2x~ipad.heic')
+            self.assertEqual(meta['assets']['full'], '7565.Lake-600w-1000h@2x~ipad.heic')
             mkimage26.default_wallpaper()
             with (wp_root / 'DefaultWallpapers~ipad.plist').open('rb') as f:
                 defaults = plistlib.load(f)

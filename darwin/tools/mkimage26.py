@@ -402,22 +402,18 @@ def device_idiom(work=None):
 
 
 def detect_ipsw_wallpaper_class(work, idiom):
-    """Find the first ~<idiom> logical screen class present under Library/Wallpaper/Collections."""
-    suffix = f'~{idiom}'
+    """Find the first <W>w-<H>h@<S>x~<idiom> logical screen class present under Library/Wallpaper/Collections."""
+    pat = re.compile(rf'\d+w-\d+h@\d+x~{re.escape(idiom)}')
     root = os.path.join(work, 'Library/Wallpaper/Collections')
     for collection in sorted(os.listdir(root)) if os.path.isdir(root) else []:
         walls = os.path.join(root, collection, 'Wallpapers')
         if not os.path.isdir(walls):
             continue
         for name in sorted(os.listdir(walls)):
-            if name.endswith('.wallpaper') and suffix in name:
-                stem = name[:-len('.wallpaper')]
-                idx = stem.find(suffix)
-                # Strip prefix before "<W>w-<H>h@<S>x~<idiom>" (e.g. "7565.744w-1133h@2x~ipad")
-                part = stem[:idx + len(suffix)]
-                if '.' in part:
-                    part = part.rsplit('.', 1)[1]
-                return part
+            if name.endswith('.wallpaper'):
+                m = pat.search(name)
+                if m:
+                    return m.group(0)
     return IPSW_CLASS if idiom == 'iphone' else ''
 
 
