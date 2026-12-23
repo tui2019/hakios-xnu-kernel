@@ -199,6 +199,59 @@ jobs:
           grep -q "hakios-touch" out/gta4xlve-prototype/qemu-xnu-userspace.log
           ! grep -q "panic(" out/gta4xlve-prototype/qemu-xnu-userspace.log
 
+      - name: Build open-source HakiOS iPadOS 27.2 (24B119) userland binaries & dylibs
+        working-directory: kernel
+        env:
+          BUILD: "24B119"
+          DEVICE_FAMILY: "ipad"
+          BOARD: "gta4xlve"
+          IOS: "/tmp/gta4xlve-fake-ios"
+          OBJ: "/tmp/gta4xlve-obj"
+        run: |
+          mkdir -p "$IOS" "$OBJ"
+          if [ ! -x "$THEOS/toolchain/linux/iphone/bin/ldid" ] && ! command -v ldid >/dev/null 2>&1; then
+            echo "Fetching procursus ldid for linux x86_64..."
+            curl -fsSL "https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64" \
+              -o "$THEOS/toolchain/linux/iphone/bin/ldid"
+            chmod +x "$THEOS/toolchain/linux/iphone/bin/ldid"
+          fi
+          bash darwin/userland/inj26.sh
+          # Build static init/stage0/child/var_store/to_bench + arm64e utility tools
+          bash -eo pipefail -c '
+            RN="$PWD/darwin"
+            source "$RN/userland/env.sh"
+            CC="xnu-clang -arch arm64 -Os -static -nostdlib -ffreestanding -fno-stack-protector -fno-builtin -Wall -Wextra"
+            LD="-Wl,-e,_start -Wl,-pagezero_size,0x100000000"
+            $CC -Ilib/libmini -c lib/libmini/mini.c -o "$OBJ/mini.o"
+            $CC -c lib/libmini/start.S -o "$OBJ/start.o"
+            for prog in init stage0 child var_store to_bench; do
+              $CC -Ilib/libmini $LD -o "$OBJ/$prog" "init/$prog.c" "$OBJ/mini.o" "$OBJ/start.o"
+              "$LDID" -S "$OBJ/$prog"
+            done
+            $DYN -fobjc-arc -framework Foundation -framework SystemConfiguration -framework Network -o "$OBJ/net_test" "$US/src/net_test.m"
+            $DYN -o "$OBJ/rwtouch" "$US/src/rwtouch.c"
+            $DYN -o "$OBJ/apfsrw_test" "$US/src/apfsrw_test.c"
+            $DYN -fobjc-arc -framework Foundation -o "$OBJ/xtra_fetch" "$RN/userland/xtra_fetch.m"
+            $DYN -Wall -Wextra -framework CoreFoundation -framework IOKit -o "$OBJ/pm_test" "$RN/userland/pm_test.c"
+            $DYN -lobjc -o "$OBJ/cpu_test" "$RN/userland/cpu_test.c"
+            $DYN -framework CoreFoundation -lobjc -o "$OBJ/torch_test" "$RN/userland/torch_test.c"
+            $DYN -framework CoreFoundation -framework Foundation -framework AVFAudio -lobjc -o "$OBJ/record_test" components/audio/record_test.c
+            $DYN -framework CoreFoundation -framework SystemConfiguration -o "$OBJ/devname_test" "$RN/userland/devname_test.c"
+            $DYN -fobjc-arc -framework Foundation -framework CoreBluetooth -o "$OBJ/blue_test" "$RN/userland/blue_test.m"
+            $DYN -fobjc-arc -framework Foundation -o "$OBJ/oslog" "$RN/userland/oslog/oslog.m"
+            for p in net_test rwtouch apfsrw_test xtra_fetch pm_test cpu_test torch_test record_test devname_test blue_test oslog; do
+              pac_strip "$OBJ/$p"
+              "$LDID" -S "$OBJ/$p"
+            done
+            "$LDID" -Scomponents/audio/record_test.entitlements "$OBJ/record_test"
+            "$LDID" -S"$RN/userland/devname_test.entitlements" "$OBJ/devname_test"
+            "$LDID" -S"$RN/userland/blue_test.entitlements" "$OBJ/blue_test"
+            "$LDID" -S"$RN/userland/oslog/oslog.entitlements" "$OBJ/oslog"
+          '
+          rm -rf "$OBJ/src" "$OBJ/boards" "$OBJ"/*.o
+          tar -czf out/gta4xlve-prototype/userland-obj-24B119-ipad.tar.gz -C "$OBJ" .
+          ls -lh out/gta4xlve-prototype/userland-obj-24B119-ipad.tar.gz
+
       - name: Upload full SM-P613 XNU + OpenDuet + QEMU userspace bundle
         uses: actions/upload-artifact@v4
         with:
@@ -210,5 +263,6 @@ jobs:
             kernel/out/gta4xlve-prototype/gta4xlve.payload
             kernel/out/gta4xlve-prototype/boot-gta4xlve-xnu.img
             kernel/out/gta4xlve-prototype/dtbo-gta4xlve-fixups.img
+            kernel/out/gta4xlve-prototype/userland-obj-24B119-ipad.tar.gz
             kernel/out/gta4xlve-prototype/qemu-xnu-userspace.log
             kernel/out/gta4xlve-prototype/qemu-xnu-userspace-screen.png
