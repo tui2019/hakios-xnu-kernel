@@ -71,7 +71,7 @@ jobs:
       - name: Verify Theos cctools ld64 and Clang version
         run: |
           "$XNU_CLANG_DIR/clang" --version | head -n 2
-          ls -la "$THEOS/toolchain/linux/iphone/bin/ld" "$THEOS/sdks/iPhoneOS16.5.sdk/usr/include"
+          ls -la "$THEOS/toolchain/linux/iphone/bin/"
           "$THEOS/toolchain/linux/iphone/bin/ld" -v || true
 
       - name: Import gta4xlve device package and run targeted tests (including iPadOS wallpaper tests)
@@ -105,7 +105,13 @@ jobs:
         env:
           TOOLCHAIN: cctools
         run: |
-          kernel/build.sh
+          if ! kernel/build.sh; then
+            echo "=== exporthdrs.log (last 80 lines) ==="
+            tail -n 80 ../xnu-*-deps/exporthdrs.log 2>/dev/null || true
+            echo "=== build.log (last 80 lines) ==="
+            tail -n 80 ../xnu-*-deps/build.log 2>/dev/null || true
+            exit 1
+          fi
           KERNEL_BIN=$(ls -1 ../xnu-*/BUILD/obj/mach.development.bcm2837 2>/dev/null | head -n 1)
           [ -s "$KERNEL_BIN" ] || KERNEL_BIN=$(ls -1 ../xnu-*/BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837 | head -n 1)
           test -s "$KERNEL_BIN"
