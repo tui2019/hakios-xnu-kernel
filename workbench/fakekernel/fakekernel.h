@@ -292,6 +292,7 @@ int proc_pid(proc_t p);                 /* (fake_pid, whichever process it is) *
 static inline int buf_map(buf_t bp, caddr_t *io_addr) { *io_addr = (caddr_t)bp->data; return 0; }
 static inline int buf_map_range(buf_t bp, caddr_t *io_addr) { return buf_map(bp, io_addr); }
 static inline int buf_unmap(buf_t bp) { (void)bp; return 0; }
+static inline int buf_unmap_range(buf_t bp) { return buf_unmap(bp); }
 struct bdevsw {
 	int (*d_open)(dev_t dev, int flags, int type, proc_t p);
 	int (*d_close)(dev_t dev, int flags, int type, proc_t p);
