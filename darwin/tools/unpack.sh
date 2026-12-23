@@ -21,8 +21,8 @@
 # with LZBITMAP (kernel/deps/build/lzbitmap/unzbm.c expands them) and symbolic links that lead out of
 # their directory, which it writes as empty files.
 set -euo pipefail
-# (and inside $(...) as well: image's path is taken that way, and a failed unzip there went by unnoticed)
-shopt -s inherit_errexit
+# (and inside $(...) as well when running under bash >= 4.4)
+shopt -s inherit_errexit 2>/dev/null || true
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 [ $# -ge 1 ] && [ $# -le 2 ] || { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
@@ -144,8 +144,21 @@ unpack() { # unpack NAME PATH-IN-IPSW
 			exit 1
 		fi
 	fi
-	find "$dir" -type f -name '*:com.apple.decmpfs' -print0 | sed -z 's/:com\.apple\.decmpfs$//' |
-		xargs -0 -r -n 200 "$UNZBM"
+	python3 - "$dir" "$UNZBM" <<'PY'
+import os, subprocess, sys
+root, unzbm = sys.argv[1], sys.argv[2]
+suffix = ':com.apple.decmpfs'
+batch = []
+for top, _, files in os.walk(root):
+    for f in files:
+        if f.endswith(suffix):
+            batch.append(os.path.join(top, f[:-len(suffix)]))
+            if len(batch) >= 200:
+                subprocess.run([unzbm, *batch], check=True)
+                batch.clear()
+if batch:
+    subprocess.run([unzbm, *batch], check=True)
+PY
 	local left
 	left=$(find "$dir" -name '*:com.apple.*' | wc -l)
 	[ "$left" -eq 0 ] || { echo "unpack.sh: $1: $left files are still compressed" >&2; exit 1; }
