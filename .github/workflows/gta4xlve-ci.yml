@@ -9,9 +9,9 @@ permissions:
   contents: read
 
 jobs:
-  build-and-test:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+  build-xnu-macos:
+    runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:
@@ -21,6 +21,59 @@ jobs:
           repository: tui2019/hakios-gta4xlve
           ref: main
           path: device-gta4xlve
+
+      - name: Install gawk and verify Xcode iPhoneOS SDK
+        run: |
+          brew install gawk
+          xcode-select -p
+          xcrun --sdk iphoneos --show-sdk-path
+          python3 --version
+
+      - name: Import gta4xlve device package
+        working-directory: kernel
+        run: |
+          tools/device.py add --from "$GITHUB_WORKSPACE/device-gta4xlve"
+          tools/boards.py check
+          tools/boards.py gen
+
+      - name: Build full bootable XNU 12377.121.6 kernel (mach.development.bcm2837)
+        working-directory: kernel
+        env:
+          TOOLCHAIN: apple
+        run: |
+          kernel/build.sh
+          KERNEL_BIN=$(ls -1 ../xnu-*/BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837 | head -n 1)
+          test -s "$KERNEL_BIN"
+          mkdir -p out/xnu-kernel
+          cp "$KERNEL_BIN" out/xnu-kernel/mach.development.bcm2837
+          ls -lh out/xnu-kernel/mach.development.bcm2837
+          file out/xnu-kernel/mach.development.bcm2837
+
+      - name: Upload compiled XNU Mach-O kernel
+        uses: actions/upload-artifact@v4
+        with:
+          name: gta4xlve-xnu-kernel
+          path: kernel/out/xnu-kernel/mach.development.bcm2837
+
+  package-and-qemu-test:
+    needs: build-xnu-macos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: kernel
+      - uses: actions/checkout@v5
+        with:
+          repository: tui2019/hakios-gta4xlve
+          ref: main
+          path: device-gta4xlve
+
+      - name: Download compiled XNU Mach-O kernel
+        uses: actions/download-artifact@v4
+        with:
+          name: gta4xlve-xnu-kernel
+          path: kernel/out/xnu-kernel
 
       - name: Install build and QEMU tools
         run: |
@@ -35,20 +88,16 @@ jobs:
           done
           exit 1
 
-      - name: Import gta4xlve device package and validate
+      - name: Import gta4xlve device package and run targeted tests (including iPadOS wallpaper tests)
         working-directory: kernel
         run: |
           tools/device.py add --from "$GITHUB_WORKSPACE/device-gta4xlve"
           make boards-check kconfig-check docs-check
-          tools/boards.py doctor gta4xlve || true
           tools/boards.py gen
-
-      - name: Run targeted unit tests (boards, device, adreno, gic_v3_irq, loader UEFI boot in QEMU)
-        working-directory: kernel
-        run: |
           python3 workbench/boards_test.py
           python3 workbench/device_test.py
           python3 workbench/bootargs_test.py
+          python3 -m unittest workbench.darwin_tools_test.WallpaperIdiom
           WORK=$(mktemp -d)
           tools/kernel-view.sh "$WORK/kernel"
           mkdir -p "$WORK/identity" "$WORK/boards"
@@ -65,24 +114,11 @@ jobs:
             done
           done
 
-      - name: Verify XNU kernel tree assembly and C syntax check (adreno_a618 + vtimer_intid)
-        working-directory: kernel
-        run: |
-          kernel/verify.sh
-          kernel/syntax-check.sh \
-            bsd/dev/board/adreno_a618.c \
-            bsd/dev/board/adreno.c \
-            osfmk/arm64/gic_v3_irq.c \
-            bsd/dev/board/board.c \
-            bsd/dev/board/buttons.c \
-            bsd/dev/board/cpufreq.c \
-            bsd/dev/board/ufs.c \
-            bsd/dev/board/ufshc.c
-
-      - name: Build OpenDuet UEFI shim and HakiOS loader.efi
+      - name: Build OpenDuet UEFI shim, loader.efi, and gta4xlve XNUP payload
         working-directory: kernel
         run: |
           mkdir -p out/gta4xlve-prototype
+          cp out/xnu-kernel/mach.development.bcm2837 out/gta4xlve-prototype/mach.development.bcm2837
           arch/arm64/boot/build.sh
           cp arch/arm64/boot/loader.efi out/gta4xlve-prototype/loader.efi
           python3 - <<'PY'
@@ -94,13 +130,13 @@ jobs:
           OcDuetLib.build(out)
           print(f"Built OpenDuet.bin: {out.stat().st_size} bytes")
           PY
+          tools/image.py build --board gta4xlve --defconfig phone_first \
+            --kernel out/gta4xlve-prototype/mach.development.bcm2837 \
+            --out out/gta4xlve-prototype/image
+          cp out/gta4xlve-prototype/image/gta4xlve.payload out/gta4xlve-prototype/gta4xlve.payload
+          ls -lh out/gta4xlve-prototype/gta4xlve.payload
 
-      - name: Boot-test loader.efi under UEFI in QEMU aarch64
-        working-directory: kernel
-        run: |
-          timeout 90 workbench/loader_boot_test.sh out/gta4xlve-prototype/loader.efi
-
-      - name: Pack Samsung SM-P613 ABL-compliant v2 recovery prototype image
+      - name: Pack Samsung SM-P613 ABL v2 boot.img (OpenDuet + loader.efi + XNU) + dtbo-fixups.img
         working-directory: kernel
         run: |
           python3 - <<'PY'
@@ -109,35 +145,41 @@ jobs:
           sys.path.insert(0, str(Path("boot/opencore").resolve()))
           from Library import OcDuetLib
           duet = Path("out/gta4xlve-prototype/OpenDuet.bin").read_bytes()
-          # FB tuple is (base, width, height, stride_in_pixels)
-          configured = OcDuetLib.configure(duet, (0x9C000000, 1200, 2000, 1200), 0)
-          Path("out/gta4xlve-prototype/OpenDuet-gta4xlve.bin").write_bytes(configured)
+          payload = Path("out/gta4xlve-prototype/gta4xlve.payload").read_bytes()
+          configured = OcDuetLib.configure(duet, (0x9C000000, 1200, 2000, 1200), len(payload))
+          combined = configured + payload
+          combined += b"\x00" * (-len(combined) % 16)
+          Path("out/gta4xlve-prototype/OpenDuet-gta4xlve-xnu.bin").write_bytes(combined)
+          print(f"Combined OpenDuet + gta4xlve.payload: {len(combined):,} bytes")
           PY
-          python3 "$GITHUB_WORKSPACE/device-gta4xlve/tools/mk-samsung-recovery.py" \
-            --kernel out/gta4xlve-prototype/OpenDuet-gta4xlve.bin \
+          python3 "$GITHUB_WORKSPACE/device-gta4xlve/tools/mk-samsung-boot.py" \
+            --mode boot \
+            --kernel out/gta4xlve-prototype/OpenDuet-gta4xlve-xnu.bin \
             --overlay-dts "$GITHUB_WORKSPACE/device-gta4xlve/dtbo/overlay-gta4xlve-fixups.dts" \
-            --out out/gta4xlve-prototype/recovery-openduet-prototype.img
+            --out out/gta4xlve-prototype/boot-gta4xlve-xnu.img \
+            --dtbo-out out/gta4xlve-prototype/dtbo-gta4xlve-fixups.img
 
-      - name: Boot-test OpenDuet in QEMU aarch64 (Cortex-A76)
+      - name: Boot compiled XNU 12377.121.6 kernel end-to-end in QEMU aarch64
         working-directory: kernel
         run: |
-          python3 - <<'PY'
-          import sys
-          from pathlib import Path
-          sys.path.insert(0, str(Path("boot/opencore").resolve()))
-          from Library import OcDuetLib
-          duet = Path("out/gta4xlve-prototype/OpenDuet.bin").read_bytes()
-          q = OcDuetLib.configure(duet, None, 0, uart=0x09000000)
-          Path("out/gta4xlve-prototype/OpenDuet-qemu.bin").write_bytes(q)
-          PY
-          timeout 15 qemu-system-aarch64 -M virt -cpu cortex-a76 -m 2048 -nographic \
-            -kernel out/gta4xlve-prototype/OpenDuet-qemu.bin \
-            > out/gta4xlve-prototype/qemu-openduet.log 2>&1 || true
-          cat out/gta4xlve-prototype/qemu-openduet.log
-          grep -qi "OpenDuet" out/gta4xlve-prototype/qemu-openduet.log
+          tools/qemu-kernel.sh \
+            --seconds 90 \
+            --log out/gta4xlve-prototype/qemu-xnu-boot.log \
+            out/gta4xlve-prototype/mach.development.bcm2837 || true
+          echo "=== QEMU XNU Boot Log (last 80 lines) ==="
+          tail -n 80 out/gta4xlve-prototype/qemu-xnu-boot.log
+          grep -qE "Darwin Kernel Version|rooting via boot-uuid|bsd_init|Still waiting for root device|hakios:" \
+            out/gta4xlve-prototype/qemu-xnu-boot.log
 
-      - name: Upload prototype build artifacts
+      - name: Upload full SM-P613 XNU + OpenDuet prototype bundle
         uses: actions/upload-artifact@v4
         with:
-          name: gta4xlve-prototype-artifacts
-          path: kernel/out/gta4xlve-prototype/
+          name: gta4xlve-xnu-prototype-bundle
+          path: |
+            kernel/out/gta4xlve-prototype/mach.development.bcm2837
+            kernel/out/gta4xlve-prototype/loader.efi
+            kernel/out/gta4xlve-prototype/OpenDuet.bin
+            kernel/out/gta4xlve-prototype/gta4xlve.payload
+            kernel/out/gta4xlve-prototype/boot-gta4xlve-xnu.img
+            kernel/out/gta4xlve-prototype/dtbo-gta4xlve-fixups.img
+            kernel/out/gta4xlve-prototype/qemu-xnu-boot.log

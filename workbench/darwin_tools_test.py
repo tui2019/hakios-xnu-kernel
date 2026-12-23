@@ -298,5 +298,44 @@ class AeaMetadata(unittest.TestCase):
         self.assertIsNotNone(handler.redirect_request(request, None, 302, 'Found', {}, 'https://example.com/k.pem'))
 
 
+class WallpaperIdiom(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def test_detects_ipad_and_twins_stock_wallpapers(self):
+        wp_root = self.dir / 'Library/Wallpaper'
+        wp_root.mkdir(parents=True)
+        with (wp_root / 'DefaultWallpapers~ipad.plist').open('wb') as f:
+            plistlib.dump({'default': {'wallpaperIdentifier': 7565}}, f)
+        src_wall = wp_root / 'Collections/iPadOS/Wallpapers/7565.820w-1180h@2x~ipad.wallpaper'
+        src_wall.mkdir(parents=True)
+        with (src_wall / 'Wallpaper.plist').open('wb') as f:
+            plistlib.dump({
+                'logicalScreenClass': '820w-1180h@2x~ipad',
+                'assets': {'full': '7565.820w-1180h@2x~ipad.heic'},
+            }, f)
+        (src_wall / '7565.820w-1180h@2x~ipad.heic').write_bytes(b'heic')
+
+        with mock.patch.object(mkimage26, 'WORK', str(self.dir)), \
+                mock.patch.dict(os.environ, {'WALLPAPER': 'blue'}, clear=False):
+            os.environ.pop('DEVICE_FAMILY', None)
+            os.environ.pop('SCREEN_CLASS', None)
+            os.environ.pop('IPSW_CLASS', None)
+            self.assertEqual(mkimage26.device_idiom(str(self.dir)), 'ipad')
+            self.assertEqual(mkimage26.detect_ipsw_wallpaper_class(str(self.dir), 'ipad'), '820w-1180h@2x~ipad')
+            mkimage26.stock_wallpapers()
+            dst_wall = wp_root / 'Collections/iPadOS/Wallpapers/7565.600w-1000h@2x~ipad.wallpaper'
+            self.assertTrue(dst_wall.is_dir())
+            with (dst_wall / 'Wallpaper.plist').open('rb') as f:
+                meta = plistlib.load(f)
+            self.assertEqual(meta['logicalScreenClass'], '600w-1000h@2x~ipad')
+            self.assertEqual(meta['assets']['full'], '7565.600w-1000h@2x~ipad.heic')
+            mkimage26.default_wallpaper()
+            with (wp_root / 'DefaultWallpapers~ipad.plist').open('rb') as f:
+                defaults = plistlib.load(f)
+            self.assertEqual(defaults['default']['wallpaperIdentifier'], mkimage26.STRIPE['blue'])
+
+
 if __name__ == '__main__':
     unittest.main()

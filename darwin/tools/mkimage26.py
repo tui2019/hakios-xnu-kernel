@@ -379,21 +379,64 @@ def wallpaper_identifier(name):
     raise SystemExit(f"WALLPAPER={name}: one of {', '.join(STRIPE)}")
 
 
-# The screen class the window server draws (MiniIOMobileFramebuffer: 1125 x 2436, an iPhone X's), and the one the
-# IPSW's own wallpapers are made for (iPhone12,1: 828 x 1792)
+# The screen class the window server draws (MiniIOMobileFramebuffer: 1125 x 2436 on iPhone, or
+# 1200 x 2000 @2x = 600w-1000h@2x~ipad on iPadOS tablets such as SM-P613), and the IPSW's wallpaper class.
 SCREEN_CLASS = '375w-812h@3x~iphone'
 IPSW_CLASS = '414w-896h@2x~iphone'
+IPAD_SCREEN_CLASS = '600w-1000h@2x~ipad'
+
+
+def device_idiom(work=None):
+    """'ipad' when DEVICE_FAMILY=ipad or WORK carries DefaultWallpapers~ipad.plist (and no ~iphone), else 'iphone'."""
+    fam = os.environ.get('DEVICE_FAMILY', '').strip().lower()
+    if fam in ('ipad', 'ipados'):
+        return 'ipad'
+    if fam in ('iphone', 'ios'):
+        return 'iphone'
+    root = work or WORK
+    ipad_plist = os.path.join(root, 'Library/Wallpaper/DefaultWallpapers~ipad.plist')
+    iphone_plist = os.path.join(root, 'Library/Wallpaper/DefaultWallpapers~iphone.plist')
+    if os.path.exists(ipad_plist) and not os.path.exists(iphone_plist):
+        return 'ipad'
+    return 'iphone'
+
+
+def detect_ipsw_wallpaper_class(work, idiom):
+    """Find the first ~<idiom> logical screen class present under Library/Wallpaper/Collections."""
+    suffix = f'~{idiom}'
+    root = os.path.join(work, 'Library/Wallpaper/Collections')
+    for collection in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        walls = os.path.join(root, collection, 'Wallpapers')
+        if not os.path.isdir(walls):
+            continue
+        for name in sorted(os.listdir(walls)):
+            if name.endswith('.wallpaper') and suffix in name:
+                stem = name[:-len('.wallpaper')]
+                idx = stem.find(suffix)
+                # Strip prefix before "<W>w-<H>h@<S>x~<idiom>" (e.g. "7565.744w-1133h@2x~ipad")
+                part = stem[:idx + len(suffix)]
+                if '.' in part:
+                    part = part.rsplit('.', 1)[1]
+                return part
+    return IPSW_CLASS if idiom == 'iphone' else ''
 
 
 def stock_wallpapers():
     """
-    The IPSW's own wallpapers, the default among them (DefaultWallpapers~iphone.plist: 7565, "iOS 17"), offered for
-    the screen class drawn here: each bundle made for IPSW_CLASS gets a twin for SCREEN_CLASS beside it -- the same
-    files (hard links), named for that class, its Wallpaper.plist saying so. WallpaperKit takes a wallpaper only for
-    its own screen class ("no compatible wallpaper" for the iPhone 11's on this one, and PosterBoard's fallback was
-    black); the layered animations scale to the screen.
+    The IPSW's own wallpapers, offered for the screen class drawn here: each bundle made for the IPSW's
+    wallpaper class gets a twin for SCREEN_CLASS beside it -- the same files (hard links), named for that
+    class, its Wallpaper.plist saying so. Supports both iOS (~iphone) and iPadOS (~ipad) IPSWs.
     """
     import plistlib
+
+    idiom = device_idiom(WORK)
+    screen_class = os.environ.get('SCREEN_CLASS') or (IPAD_SCREEN_CLASS if idiom == 'ipad' else SCREEN_CLASS)
+    ipsw_class = os.environ.get('IPSW_CLASS') or (
+        detect_ipsw_wallpaper_class(WORK, 'ipad') if idiom == 'ipad' else IPSW_CLASS
+    )
+    if not ipsw_class or ipsw_class == screen_class:
+        print(f'mkimage26: stock wallpapers already match {screen_class} (idiom={idiom})')
+        return
 
     root = os.path.join(WORK, 'Library/Wallpaper/Collections')
     made = 0
@@ -402,25 +445,25 @@ def stock_wallpapers():
         if not os.path.isdir(walls):
             continue
         for name in sorted(os.listdir(walls)):
-            if IPSW_CLASS not in name or not name.endswith('.wallpaper'):
+            if ipsw_class not in name or not name.endswith('.wallpaper'):
                 continue
-            src, dst = os.path.join(walls, name), os.path.join(walls, name.replace(IPSW_CLASS, SCREEN_CLASS))
+            src, dst = os.path.join(walls, name), os.path.join(walls, name.replace(ipsw_class, screen_class))
             if os.path.exists(dst):
                 continue
             for top, _, files in os.walk(src):
-                here = os.path.join(dst, os.path.relpath(top, src).replace(IPSW_CLASS, SCREEN_CLASS))
+                here = os.path.join(dst, os.path.relpath(top, src).replace(ipsw_class, screen_class))
                 os.makedirs(here, exist_ok=True)
                 for f in files:
-                    target = os.path.join(here, f.replace(IPSW_CLASS, SCREEN_CLASS))
+                    target = os.path.join(here, f.replace(ipsw_class, screen_class))
                     if f == 'Wallpaper.plist' and top == src:
                         with open(os.path.join(top, f), 'rb') as h:
                             meta = plistlib.load(h)
-                        meta['logicalScreenClass'] = SCREEN_CLASS
+                        meta['logicalScreenClass'] = screen_class
 
                         def renamed(v):
                             if isinstance(v, dict):
                                 return {k: renamed(x) for k, x in v.items()}
-                            return v.replace(IPSW_CLASS, SCREEN_CLASS) if isinstance(v, str) else v
+                            return v.replace(ipsw_class, screen_class) if isinstance(v, str) else v
                         meta['assets'] = renamed(meta.get('assets', {}))
                         with open(target, 'wb') as h:
                             plistlib.dump(meta, h)
@@ -430,30 +473,29 @@ def stock_wallpapers():
                         except OSError:
                             shutil.copy2(os.path.join(top, f), target)
             made += 1
-    print(f'mkimage26: the stock wallpapers for {SCREEN_CLASS}: {made}')
+    print(f'mkimage26: the stock wallpapers for {screen_class}: {made}')
 
 
 def default_wallpaper():
     """(WALLPAPER=COLOUR: the default wallpaper a Stripe one instead of the stock one, as before Metal)
-    The wallpaper Darwin gives a new device, one it can draw here. DefaultWallpapers~iphone.plist names
-    7565 (collection "Darwin 17"), whose files are for the iPhone 11's screen class (414w-896h@2x) only,
-    and pictures in HEIC; the display here is 375w-812h@3x, WallpaperKit finds "no compatible
-    wallpaper" and PosterBoard falls back to a Mercury poster, which draws with Metal: a black screen.
-    The Stripe wallpapers are drawn by CoreAnimation layers for any screen class: Stripe Yellow (7370),
-    or the colour WALLPAPER= names (green, yellow, orange, red, purple, blue, black). (The file in WORK
-    is a hard link to the extracted rootfs: replaced, not written through.)
+    Updates DefaultWallpapers~iphone.plist or DefaultWallpapers~ipad.plist to Stripe colour WALLPAPER=.
     """
     import plistlib
 
+    idiom = device_idiom(WORK)
     identifier = wallpaper_identifier(os.environ.get('WALLPAPER', 'yellow'))
-    path = os.path.join(WORK, 'Library/Wallpaper/DefaultWallpapers~iphone.plist')
+    path = os.path.join(WORK, f'Library/Wallpaper/DefaultWallpapers~{idiom}.plist')
+    if not os.path.exists(path):
+        alt = os.path.join(WORK, 'Library/Wallpaper/DefaultWallpapers~iphone.plist')
+        if os.path.exists(alt):
+            path = alt
     with open(path, 'rb') as f:
         defaults = plistlib.load(f)
     defaults['default'] = {'wallpaperIdentifier': identifier, 'collectionIdentifier': STRIPE_COLLECTION}
     os.remove(path)
     with open(path, 'wb') as f:
         plistlib.dump(defaults, f)
-    print(f'mkimage26: the default wallpaper is Stripe {identifier}')
+    print(f'mkimage26: the default wallpaper ({os.path.basename(path)}) is Stripe {identifier}')
 
 
 JB = os.environ.get('JB') or REPO + '/components/tweaks/jb/root/var/jb'

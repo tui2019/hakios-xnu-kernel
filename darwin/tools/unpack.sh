@@ -41,11 +41,20 @@ UNZBM=$WORK/unzbm
 cc -O2 -w -o "$UNZBM" "$REPO/kernel/deps/build/lzbitmap/unzbm.c" "$REPO/kernel/deps/build/lzbitmap/libzbitmap.c"
 
 unzip -o -q "$IPSW" BuildManifest.plist -d "$OUT"
-# NAME PATH, for the images and the device tree of the IPSW's first build identity
-python3 - "$OUT/BuildManifest.plist" > "$WORK/parts" <<'PY'
+# NAME PATH, for the images and the device tree of the selected build identity (IPSW_BOARD selects Info.DeviceClass)
+python3 - "$OUT/BuildManifest.plist" "${IPSW_BOARD:-}" > "$WORK/parts" <<'PY'
 import plistlib, sys
 manifest = plistlib.load(open(sys.argv[1], 'rb'))
-identity = manifest['BuildIdentities'][0]['Manifest']
+want = sys.argv[2].strip().lower()
+identities = manifest['BuildIdentities']
+chosen = identities[0]
+if want:
+    matches = [bi for bi in identities if bi.get('Info', {}).get('DeviceClass', '').lower() == want]
+    if not matches:
+        avail = sorted({bi.get('Info', {}).get('DeviceClass', '') for bi in identities})
+        sys.exit(f'unpack.sh: IPSW_BOARD={want!r} not in BuildManifest ({", ".join(avail)})')
+    chosen = matches[0]
+identity = chosen['Manifest']
 print('version', manifest['ProductVersion'], manifest['ProductBuildVersion'])
 for key, name in (('OS', 'rootfs'), ('Cryptex1,SystemOS', 'cryptex/os'), ('Cryptex1,AppOS', 'cryptex/app'),
                   ('DeviceTree', 'devicetree')):
